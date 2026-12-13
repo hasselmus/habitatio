@@ -1,0 +1,18 @@
+mqtt:
+  binary_sensor:
+    - name: "Kitchen occupancy"
+      unique_id: habitatio_kitchen_occupancy
+      device_class: occupancy
+      state_topic: "presence/kitchen/state"
+      value_template: "{{ 'ON' if value_json.occupied else 'OFF' }}"
+      availability_topic: "presence/kitchen/availability"
+      expire_after: 45
+      qos: 1
+    - name: "Kitchen radar motion"
+      unique_id: habitatio_kitchen_motion
+      device_class: motion
+      state_topic: "presence/kitchen/state"
+      value_template: "{{ 'ON' if value_json.moving else 'OFF' }}"
+      availability_topic: "presence/kitchen/availability"
+      expire_after: 45
+      qos: 1

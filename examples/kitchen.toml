@@ -1,0 +1,16 @@
+id = "kitchen"
+heartbeat = 15
+radar_timeout = 5
+
+[radar]
+transport = "uart"
+port = "/dev/serial0"
+baudrate = 256000
+
+[mqtt]
+host = "pi.local"
+port = 1883
+username = "habitatio"
+password = "replace-me"
+# Set ca_file to enable TLS and use your broker's TLS port.
+# ca_file = "/etc/ssl/certs/mqtt-ca.pem"

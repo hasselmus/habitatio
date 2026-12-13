@@ -1,0 +1,18 @@
+[Unit]
+Description=Habitatio LD2410C radar (%i)
+After=network.target bluetooth.service
+
+[Service]
+Type=simple
+User=habitatio
+Group=habitatio
+SupplementaryGroups=dialout
+ExecStart=/opt/habitatio/bin/habitatio --config /etc/habitatio/%i.toml
+Restart=on-failure
+RestartSec=5s
+RestartPreventExitStatus=2
+TimeoutStopSec=15s
+NoNewPrivileges=true
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,17 @@
+{
+  "accessory": "mqttthing",
+  "type": "occupancySensor",
+  "name": "Kitchen occupancy",
+  "url": "mqtt://localhost:1883",
+  "username": "habitatio",
+  "password": "replace-me",
+  "onlineValue": "online",
+  "offlineValue": "offline",
+  "topics": {
+    "getOccupancyDetected": {
+      "topic": "presence/kitchen/state",
+      "apply": "return JSON.parse(message).occupied ? 'true' : 'false';"
+    },
+    "getOnline": "presence/kitchen/availability"
+  }
+}
