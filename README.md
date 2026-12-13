@@ -1,10 +1,16 @@
 # Habitatio
 
-Habitatio reads a Hi-Link LD2410C radar over UART or Bluetooth LE on a Raspberry Pi and sends occupancy and motion to an MQTT broker. Run one service instance per radar and give each radar a unique ID, such as `kitchen`. The process can run on a Zero 2 W or on the central Pi 4B.
+Habitatio reads a Hi-Link LD2410C radar over UART or Bluetooth LE on a Raspberry Pi. This guide sets up one kitchen radar, a new MQTT broker, and an occupancy sensor in Apple Home.
+
+**How the reports get to Apple Home.** The sensor Pi runs Habitatio, which **publishes** reports to Mosquitto on the Pi 4B. Mosquitto is the **broker**. It delivers each report to clients that **subscribe** to its **topic**, a name such as `presence/kitchen/state`. On the 4B, the Homebridge MQTTThing plugin subscribes and turns those reports into an Apple Home sensor.
+
+Run one Habitatio service instance per radar and give each radar a unique ID, such as `kitchen`. The sensor Pi can be a Zero 2 W or the central Pi 4B.
 
 ## 1. Set up MQTT on the Pi 4B
 
-Reuse an existing broker if you have one. For a new Mosquitto installation on Raspberry Pi OS:
+Run this section on the **Pi 4B** that runs Homebridge, called `pi.local` in the examples. Set up Mosquitto once for all your sensors. If you already have an MQTT broker, skip the broker installation below and use your existing broker address, port and credentials in sections 3–5.
+
+### Install the broker and create a login
 
 ```sh
 sudo apt install mosquitto mosquitto-clients
@@ -13,13 +19,49 @@ sudo chown root:mosquitto /etc/mosquitto/habitatio.passwd
 sudo chmod 640 /etc/mosquitto/habitatio.passwd
 ```
 
-Add the following to `/etc/mosquitto/conf.d/habitatio.conf` and restart Mosquitto with `sudo systemctl restart mosquitto`. This example uses plain MQTT on the LAN. Use an existing TLS listener or one configured with your local CA if you want to encrypt the credentials and sensor reports.
+`mosquitto` is the broker. `mosquitto-clients` provides the test commands. When `mosquitto_passwd` prompts, choose a password for the MQTT username `habitatio`. You will enter the same MQTT login on the sensor Pi, in the test commands and in Homebridge. It is separate from your SSH and Homebridge logins. Use `-c` only when creating the password file for the first time, because it replaces the file.
+
+### Let the sensor Pi reach the broker
+
+Open the configuration file with `sudoedit /etc/mosquitto/conf.d/habitatio.conf`. Paste the following three lines into the editor and save the file.
 
 ```conf
 listener 1883
 allow_anonymous false
 password_file /etc/mosquitto/habitatio.passwd
 ```
+
+The listener lets the sensor Pi connect over the LAN on port 1883. The other lines tell Mosquitto to require the login you just created. Use this plain MQTT listener on your local network. For encrypted MQTT, use a TLS listener and configure the clients for it.
+
+```sh
+sudo systemctl enable mosquitto
+sudo systemctl restart mosquitto
+systemctl is-active mosquitto
+```
+
+The last command should print `active`. If it does not, check `sudo journalctl -u mosquitto -n 30 --no-pager` for the configuration or startup error.
+
+### Test the broker before connecting the radar
+
+Open **two SSH sessions to the Pi 4B**. In the first, run the commands below. Enter the MQTT password when prompted, then leave the subscriber running.
+
+```sh
+read -rsp 'MQTT password: ' mqtt_password
+printf '\n'
+mosquitto_sub -h localhost -p 1883 -u habitatio -P "$mqtt_password" -t 'habitatio/test' -v
+unset mqtt_password
+```
+
+In the second session, publish a test message.
+
+```sh
+read -rsp 'MQTT password: ' mqtt_password
+printf '\n'
+mosquitto_pub -h localhost -p 1883 -u habitatio -P "$mqtt_password" -t 'habitatio/test' -m 'working'
+unset mqtt_password
+```
+
+The first session should print `habitatio/test working`. That confirms the broker accepts your login and delivers messages. Press **Ctrl+C** in the first session to stop the subscriber.
 
 ## 2. Connect one radar
 
@@ -57,7 +99,17 @@ sudo install -m 0640 -o root -g habitatio examples/kitchen.toml /etc/habitatio/k
 sudoedit /etc/habitatio/kitchen.toml
 ```
 
-Set the broker hostname and credentials in `[mqtt]`. For a TLS broker, set its port and `ca_file` to a PEM CA certificate accessible to the service. For BLE, replace the `[radar]` section with the following and use the actual MAC address and password.
+In `/etc/habitatio/kitchen.toml`, find the existing `[mqtt]` section and set these values. Replace `replace-me` with the password you set on the 4B. For `host`, use the 4B's hostname or LAN IP address. If `pi.local` does not resolve on the sensor Pi, use the LAN IP address.
+
+```toml
+[mqtt]
+host = "pi.local"
+port = 1883
+username = "habitatio"
+password = "replace-me"
+```
+
+For a TLS broker, set its port and `ca_file` to a PEM CA certificate accessible to the service. For BLE, replace the `[radar]` section with the following and use the actual MAC address and password.
 
 ```toml
 [radar]
@@ -80,26 +132,66 @@ For another radar, use a distinct ID and config filename and enable the correspo
 
 ## 4. Check reports before connecting lighting rules
 
-On the Pi 4B, subscribe using your broker credentials.
+On the **Pi 4B**, subscribe to the kitchen topics. This is the same command used to test the broker, with `presence/kitchen/+` as the topic filter. The `+` matches either `state` or `availability`. If you chose a different radar ID, replace `kitchen` in the filter.
 
 ```sh
 read -rsp 'MQTT password: ' mqtt_password
-mosquitto_sub -h localhost -u habitatio -P "$mqtt_password" -t 'presence/+/+' -v
+printf '\n'
+mosquitto_sub -h localhost -p 1883 -u habitatio -P "$mqtt_password" -t 'presence/kitchen/+' -v
 unset mqtt_password
 ```
 
-| Topic | Payload |
+| Topic | What you should see |
 | --- | --- |
-| `presence/kitchen/state` | `{"occupied": true, "moving": false}` for still presence, with different flag values for motion or vacancy |
-| `presence/kitchen/availability` | `online` once a valid state has been published, or `offline` if radar reports stop, the service shuts down, or the broker publishes its Last Will |
+| `presence/kitchen/state` | `{"occupied": true, "moving": false}` when someone is sitting still. Both fields are `false` when the radar sees an empty room. |
+| `presence/kitchen/availability` | `online` after a valid reading, or `offline` when the radar or its reporting service is unavailable. |
 
-State is sent at QoS 1 on change and every 15 seconds while reports are fresh. State is unretained, so a newly started subscriber should wait for a live reading. Availability is retained. The default radar timeout is 5 seconds. Use a subscriber timeout of 45 seconds with the default heartbeat. After reconnect, the publisher sends the current reading and discards any state changes that occurred during the outage.
+Walk into the room, stand still, then leave and wait for vacancy. The first state report can take up to 15 seconds to arrive after subscribing. When you stop the Habitatio service on the sensor Pi with `sudo systemctl stop habitatio@kitchen`, the subscriber should show `offline`. Start it again with `sudo systemctl start habitatio@kitchen`.
 
-Test moving, remaining still, and leaving the room. To test a radar disconnect on a wired installation, stop radar reporting or disconnect radar power with the Pi powered down, then boot the Pi without the radar. The availability topic should report `offline`. Stopping the service also exercises the graceful offline path.
+If the broker test worked but you get no radar reports, check `journalctl -u habitatio@kitchen -n 30 --no-pager` on the **sensor Pi**. If Habitatio cannot connect to MQTT, check the 4B address, port and MQTT login in `kitchen.toml`. If Habitatio connects to MQTT but reports no valid radar data, check the wiring and serial settings or the BLE connection.
+
+Habitatio sends state on change and every 15 seconds at QoS 1. State is unretained, so a new subscriber waits for a live reading. Availability is retained, meaning the broker keeps the last `online` or `offline` message for new subscribers. The radar timeout defaults to 5 seconds. After reconnect, Habitatio sends the current reading. For a consumer with a state-expiry setting, use 45 seconds with the default heartbeat.
 
 ## 5. Expose sensors to HomeKit
 
-On the Pi 4B, install **Homebridge MQTTThing** and add the object from [homebridge-kitchen.json](examples/homebridge-kitchen.json) to Homebridge's `accessories` array with the correct broker credentials. The example uses MQTTThing's topic transformations, so edit the JSON directly. It exposes occupancy initially. To expose a second accessory for radar motion, duplicate the object with a different name, set `type` to `motionSensor`, rename `getOccupancyDetected` to `getMotionDetected`, and change the JSON field in that transformation to `moving`.
+### Install the matching Homebridge plugin
+
+In the **Homebridge web UI** on the Pi 4B, open **Plugins** and search for `homebridge-mqttthing`. Select the package named **`homebridge-mqttthing`** by **`@arachnetech`** and click **Install**. Use the exact package name and author to identify the result. [MQTTThing project](https://github.com/arachnetech/homebridge-mqttthing)
+
+### Add the kitchen occupancy sensor
+
+1. Open **Config** in the Homebridge UI to edit `config.json`.
+2. Find the top-level `"accessories": [ ... ]` list. Paste the object below *inside* the square brackets. If there are existing accessories, add a comma between the last existing object and the new one. If the list is empty, paste the object between `[` and `]`.
+3. Replace `replace-me` with your MQTT password. `mqtt://localhost:1883` means MQTTThing connects to Mosquitto on the same Pi 4B. If your broker runs elsewhere, use its hostname and port instead. Keep `presence/kitchen/…` aligned with the radar ID in `kitchen.toml`.
+4. Save the configuration and restart Homebridge from the UI.
+
+```json
+{
+  "accessory": "mqttthing",
+  "type": "occupancySensor",
+  "name": "Kitchen occupancy",
+  "url": "mqtt://localhost:1883",
+  "username": "habitatio",
+  "password": "replace-me",
+  "onlineValue": "online",
+  "offlineValue": "offline",
+  "topics": {
+    "getOccupancyDetected": {
+      "topic": "presence/kitchen/state",
+      "apply": "return JSON.parse(message).occupied ? 'true' : 'false';"
+    },
+    "getOnline": "presence/kitchen/availability"
+  }
+}
+```
+
+The `apply` line reads `occupied` from each MQTT report and passes `true` or `false` to the HomeKit occupancy sensor. You can paste it as written. MQTTThing also reads the separate availability topic so it can mark the accessory as unavailable. Use the **Config** editor for this example because the plugin's graphical settings form does not support `apply`. [MQTTThing configuration reference](https://github.com/arachnetech/homebridge-mqttthing/blob/master/docs/Configuration.md)
+
+With the sensor Pi running, open Apple Home and look for **Kitchen occupancy**. If your Homebridge is already paired, the new sensor should appear under that bridge. Walk into the room and check the occupancy indicator, then leave and check that it clears. If the MQTT subscriber sees updates but the accessory does not, check the Homebridge logs and compare its `url`, credentials and topic names with the working setup.
+
+The pasteable example is also in [homebridge-kitchen.json](examples/homebridge-kitchen.json). To expose a second accessory for radar motion, duplicate the object with a different name, set `type` to `motionSensor`, rename `getOccupancyDetected` to `getMotionDetected`, and change `.occupied` to `.moving` in the `apply` line.
+
+### Connect lighting rules after commissioning
 
 MQTTThing can report an accessory as unavailable, but the Apple Home display may take time to update. [home-assistant-kitchen.yaml](examples/home-assistant-kitchen.yaml) is an alternative consumer for rules that need a freshness timeout. Merge its `binary_sensor` entries under your existing `mqtt:` configuration.
 
