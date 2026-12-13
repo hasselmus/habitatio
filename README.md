@@ -38,10 +38,17 @@ For BLE, provide 5 V and ground to the radar locally, ensure BlueZ is running on
 
 ## 3. Install on the sensor Pi
 
-Use Raspberry Pi OS Bookworm or later with Python 3.11+. Run these commands from the repository directory. For BLE, first install BlueZ if needed and substitute `'.[ble]'` for `.` on the pip line.
+Use Raspberry Pi OS Bookworm or later with Python 3.11+. Install the prerequisites and clone Habitatio on the sensor Pi.
 
 ```sh
-sudo apt install python3-venv
+sudo apt install git python3-venv
+git clone https://github.com/hasselmus/habitatio.git "$HOME/habitatio"
+```
+
+If you already cloned Habitatio, use your existing checkout. Enter the repository directory containing `pyproject.toml` and stay there for the remaining commands. For BLE, install BlueZ if needed and substitute `'.[ble]'` for `.` on the pip line.
+
+```sh
+cd "$HOME/habitatio"
 sudo useradd --system --user-group --no-create-home --shell /usr/sbin/nologin habitatio
 sudo python3 -m venv /opt/habitatio
 sudo /opt/habitatio/bin/pip install .
