@@ -176,20 +176,17 @@ In the **Homebridge web UI** on the Pi 4B, open **Plugins** and search for `home
   "onlineValue": "online",
   "offlineValue": "offline",
   "topics": {
-    "getOccupancyDetected": {
-      "topic": "presence/kitchen/state",
-      "apply": "return JSON.parse(message).occupied ? 'true' : 'false';"
-    },
+    "getOccupancyDetected": "presence/kitchen/state$.occupied",
     "getOnline": "presence/kitchen/availability"
   }
 }
 ```
 
-The `apply` line reads `occupied` from each MQTT report and passes `true` or `false` to the HomeKit occupancy sensor. You can paste it as written. MQTTThing also reads the separate availability topic so it can mark the accessory as unavailable. Use the **Config** editor for this example because the plugin's graphical settings form does not support `apply`. [MQTTThing configuration reference](https://github.com/arachnetech/homebridge-mqttthing/blob/master/docs/Configuration.md)
+MQTTThing subscribes to `presence/kitchen/state` and uses the `$.occupied` suffix to read the `occupied` field from each JSON report. The whole value goes into the topic field as one string. The separate availability topic lets MQTTThing mark the accessory as unavailable. [MQTTThing configuration reference](https://github.com/arachnetech/homebridge-mqttthing/blob/master/docs/Configuration.md)
 
 With the sensor Pi running, open Apple Home and look for **Kitchen occupancy**. If your Homebridge is already paired, the new sensor should appear under that bridge. Walk into the room and check the occupancy indicator, then leave and check that it clears. If the MQTT subscriber sees updates but the accessory does not, check the Homebridge logs and compare its `url`, credentials and topic names with the working setup.
 
-The pasteable example is also in [homebridge-kitchen.json](examples/homebridge-kitchen.json). To expose a second accessory for radar motion, duplicate the object with a different name, set `type` to `motionSensor`, rename `getOccupancyDetected` to `getMotionDetected`, and change `.occupied` to `.moving` in the `apply` line.
+The pasteable example is also in [homebridge-kitchen.json](examples/homebridge-kitchen.json). To expose a second accessory for radar motion, duplicate the object with a different name, set `type` to `motionSensor`, rename `getOccupancyDetected` to `getMotionDetected`, and change `$.occupied` to `$.moving` at the end of the topic string.
 
 ### Connect lighting rules after commissioning
 

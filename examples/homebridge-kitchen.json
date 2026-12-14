@@ -8,10 +8,7 @@
   "onlineValue": "online",
   "offlineValue": "offline",
   "topics": {
-    "getOccupancyDetected": {
-      "topic": "presence/kitchen/state",
-      "apply": "return JSON.parse(message).occupied ? 'true' : 'false';"
-    },
+    "getOccupancyDetected": "presence/kitchen/state$.occupied",
     "getOnline": "presence/kitchen/availability"
   }
 }
