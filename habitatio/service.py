@@ -1,4 +1,4 @@
-"""Track radar health independently of the connection to the MQTT broker."""
+"""Track sensor health independently of the connection to the MQTT broker."""
 
 import asyncio
 import json
@@ -20,9 +20,9 @@ class LatestReading:
     def __init__(self) -> None:
         self.changed = asyncio.Event()
         self.expiry = 0.0
-        self.reading: Reading | None = None
+        self.reading: Reading | float | None = None
 
-    def update(self, reading: Reading, expiry: float) -> None:
+    def update(self, reading: Reading | float, expiry: float) -> None:
         self.expiry = expiry
         if self.reading != reading:
             self.reading = reading
@@ -33,7 +33,7 @@ class LatestReading:
             self.reading = None
             self.changed.set()
 
-    def current(self) -> Reading | None:
+    def current(self) -> Reading | float | None:
         if asyncio.get_running_loop().time() < self.expiry:
             return self.reading
         return None
@@ -41,11 +41,13 @@ class LatestReading:
 
 async def monitor_radar(config: Config, latest: LatestReading) -> None:
     loop = asyncio.get_running_loop()
-    open_radar = open_uart if config.radar.transport == "uart" else open_ble
+    radar = config.radar
+    assert radar is not None
+    open_radar = open_uart if radar.transport == "uart" else open_ble
     backoff = 1
     while True:
         try:
-            async with open_radar(config.radar) as read:
+            async with open_radar(radar) as read:
                 decoder = ReportDecoder()
                 deadline = loop.time() + config.radar_timeout
                 try:
@@ -58,7 +60,7 @@ async def monitor_radar(config: Config, latest: LatestReading) -> None:
                             if latest.reading is None:
                                 LOG.info(
                                     "Receiving valid radar reports over %s",
-                                    config.radar.transport,
+                                    radar.transport,
                                 )
                             deadline = loop.time() + config.radar_timeout
                             latest.update(reading, deadline)
@@ -93,8 +95,10 @@ async def publish_session(
                     online = False
             else:
                 await client.publish(
-                    f"{config.topic}/state",
-                    json.dumps(asdict(reading)),
+                    config.state_topic,
+                    json.dumps(
+                        asdict(reading) if isinstance(reading, Reading) else reading
+                    ),
                     qos=1,
                 )
                 if not online and latest.current() == reading:
@@ -120,7 +124,11 @@ async def publish_mqtt(
                 username=config.mqtt.username,
                 password=config.mqtt.password,
                 tls_context=tls,
-                identifier=f"habitatio-{config.id}",
+                identifier=(
+                    f"habitatio-light-{config.id}"
+                    if config.light
+                    else f"habitatio-{config.id}"
+                ),
                 clean_session=True,
                 keepalive=15,
                 timeout=4,

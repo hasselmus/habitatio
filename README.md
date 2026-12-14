@@ -197,11 +197,59 @@ MQTTThing can report an accessory as unavailable, but the Apple Home display may
 
 For the kitchen, keep PIR as the switch-on trigger. Commission radar vacancy separately before replacing the fixed PIR off-timer. For radar-based switch-off, require continuous, fresh vacancy for 60 seconds and cancel the timer if occupancy returns, the PIR fires, or availability is lost. During an outage, use the PIR timer as the fallback.
 
+## Add a VEML7700 light sensor
+
+The light sensor can use the same Mosquitto broker and MQTTThing plugin as the radar. The example runs on `tigger.local`, with Mosquitto and Homebridge on `pi.local`. It works with a Pi Zero W running 32-bit Raspberry Pi OS Trixie Lite.
+
+### On Tigger
+
+Enable I²C and check that `sudo i2cdetect -y 1 0x10 0x10` shows `10`. Use the 3.3 V header supply (physical pin 1), SDA/GPIO2 (pin 3), SCL/GPIO3 (pin 5) and ground (for example pin 9).
+
+Install from the repository. If you already have a checkout, run `git pull --ff-only` there and continue from the `cd` line using its path.
+
+```sh
+sudo apt install git python3-venv
+git clone https://github.com/hasselmus/habitatio.git "$HOME/habitatio"
+cd "$HOME/habitatio"
+id -u habitatio >/dev/null 2>&1 || sudo useradd --system --user-group --no-create-home --shell /usr/sbin/nologin habitatio
+sudo usermod -aG i2c habitatio
+sudo python3 -m venv /opt/habitatio
+sudo /opt/habitatio/bin/pip install '.[light]'
+sudo install -d -m 0750 -o root -g habitatio /etc/habitatio
+sudo install -m 0640 -o root -g habitatio examples/tigger.toml /etc/habitatio/tigger.toml
+sudoedit /etc/habitatio/tigger.toml
+```
+
+Replace `replace-me` in the TOML file with your existing MQTT password. Use the same username as the radar. The default `pi.local` points to the Pi 4B. If necessary, use its LAN IP address.
+
+```sh
+sudo -u habitatio /opt/habitatio/bin/habitatio --config /etc/habitatio/tigger.toml --check-config
+sudo install -m 0644 examples/habitatio@.service /etc/systemd/system/
+sudo systemctl daemon-reload
+sudo systemctl enable --now habitatio@tigger
+journalctl -u habitatio@tigger -n 25 --no-pager
+```
+
+The VEML7700 is read every five seconds by default. It publishes a plain number in lux to `light/tigger/lux`, plus `online` or `offline` to `light/tigger/availability`. A reading below HomeKit's minimum is reported as 0.0001 lux.
+
+### On the Pi 4B
+
+Test the reading in a shell on `pi.local`. Cover the sensor and uncover it. Expect the number to change within a few seconds.
+
+```sh
+read -rsp 'MQTT password: ' mqtt_password
+printf '\n'
+mosquitto_sub -h localhost -u habitatio -P "$mqtt_password" -t 'light/tigger/+' -v
+unset mqtt_password
+```
+
+In **Homebridge → Config**, add the object from [homebridge-tigger.json](examples/homebridge-tigger.json) inside the top-level `accessories` array. Use a comma to separate it from the previous object if there is one. Replace `replace-me` with the same MQTT password, then save and restart Homebridge. The lux topic already holds a number, which MQTTThing passes directly to HomeKit without an `apply` line. Look for **Tigger light level** in Apple Home.
+
 ## Development
 
 ```sh
 python3 -m venv .venv
-.venv/bin/pip install -e '.[ble]'
+.venv/bin/pip install -e '.[ble,light]'
 .venv/bin/python -m unittest discover -s tests -v
 ```
 

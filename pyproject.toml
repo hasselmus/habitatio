@@ -4,8 +4,8 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "habitatio"
-version = "0.1.0"
-description = "Forward LD2410C radar occupancy and motion to MQTT"
+version = "0.2.0"
+description = "Forward LD2410C occupancy and VEML7700 illuminance to MQTT"
 readme = "README.md"
 requires-python = ">=3.11"
 dependencies = [
@@ -15,6 +15,7 @@ dependencies = [
 
 [project.optional-dependencies]
 ble = ["bleak>=1.1,<2"]
+light = ["smbus2>=0.5,<1"]
 
 [project.scripts]
 habitatio = "habitatio.__main__:main"

@@ -1,1 +1,1 @@
-"""LD2410C radar reporting over MQTT."""
+"""Raspberry Pi radar and light sensor reporting over MQTT."""

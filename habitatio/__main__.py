@@ -5,9 +5,11 @@ import asyncio
 import logging
 import signal
 import ssl
+from importlib.util import find_spec
 from pathlib import Path
 
 from .config import Config, load_config
+from .light import monitor_light
 from .service import LatestReading, monitor_radar, publish_mqtt
 
 LOG = logging.getLogger(__name__)
@@ -20,19 +22,20 @@ async def run(config: Config, tls: ssl.SSLContext | None) -> None:
     for sig in (signal.SIGTERM, signal.SIGINT):
         loop.add_signal_handler(sig, stop.set)
     async with asyncio.TaskGroup() as tasks:
-        radar = tasks.create_task(monitor_radar(config, latest))
+        monitor = monitor_light if config.light else monitor_radar
+        sensor = tasks.create_task(monitor(config, latest))
         mqtt = tasks.create_task(publish_mqtt(config, latest, tls))
         await stop.wait()
-        radar.cancel()
+        sensor.cancel()
         mqtt.cancel()
 
 
 def main() -> int:
     parser = argparse.ArgumentParser(
-        description="Publish LD2410C radar reports to MQTT"
+        description="Publish radar or light sensor reports to MQTT"
     )
     parser.add_argument(
-        "--config", type=Path, required=True, help="path to the radar's TOML file"
+        "--config", type=Path, required=True, help="path to the sensor's TOML file"
     )
     parser.add_argument(
         "--check-config", action="store_true", help="validate configuration and exit"
@@ -46,7 +49,9 @@ def main() -> int:
             if config.mqtt.ca_file
             else None
         )
-        if config.radar.transport == "ble":
+        if config.light and find_spec("smbus2") is None:
+            raise ValueError("VEML7700 requires the Habitatio light extra")
+        if config.radar and config.radar.transport == "ble":
             try:
                 import bleak  # noqa: F401
             except ImportError as error:
@@ -55,7 +60,8 @@ def main() -> int:
         LOG.error("%s: %s", args.config, error)
         return 2
     if args.check_config:
-        LOG.info("Configuration valid for %s (%s)", config.id, config.radar.transport)
+        sensor_type = config.radar.transport if config.radar else "VEML7700"
+        LOG.info("Configuration valid for %s (%s)", config.id, sensor_type)
     else:
         asyncio.run(run(config, tls))
     return 0

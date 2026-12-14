@@ -1,0 +1,12 @@
+id = "tigger"
+heartbeat = 15
+
+[light]
+bus = 1
+interval = 5
+
+[mqtt]
+host = "pi.local"
+port = 1883
+username = "habitatio"
+password = "replace-me"

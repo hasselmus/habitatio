@@ -1,0 +1,14 @@
+{
+  "accessory": "mqttthing",
+  "type": "lightSensor",
+  "name": "Tigger light level",
+  "url": "mqtt://localhost:1883",
+  "username": "habitatio",
+  "password": "replace-me",
+  "onlineValue": "online",
+  "offlineValue": "offline",
+  "topics": {
+    "getCurrentAmbientLightLevel": "light/tigger/lux",
+    "getOnline": "light/tigger/availability"
+  }
+}

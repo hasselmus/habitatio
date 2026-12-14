@@ -1,5 +1,5 @@
 [Unit]
-Description=Habitatio LD2410C radar (%i)
+Description=Habitatio sensor (%i)
 After=network.target bluetooth.service
 
 [Service]
