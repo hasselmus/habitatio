@@ -1,0 +1,16 @@
+# Use a NEW sensor_id during commissioning. Then stop the old Linux
+# publisher before changing to its production sensor_id.
+substitutions:
+  node_name: habitatio-kitchen-esp
+  sensor_id: kitchen-esp
+
+packages:
+  radar: !include packages/radar.yaml
+
+api:
+  encryption:
+    key: !secret kitchen_esp_api_key
+
+ota:
+  - platform: esphome
+    encryption:

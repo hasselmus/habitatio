@@ -1,0 +1,8 @@
+# ESP32 nodes only; use the actual sensor_id values, not the hostnames.
+ids = ["kitchen-esp"]
+
+[mqtt]
+host = "localhost"
+port = 1883
+username = "habitatio"
+password = "REPLACE_ME"
