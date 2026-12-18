@@ -1,0 +1,4 @@
+/*.yaml
+/.esphome/
+/secrets.yaml
+/supervisor.toml
