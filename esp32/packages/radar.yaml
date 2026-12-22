@@ -90,6 +90,7 @@ uart:
 # Native ESPHome component owns the UART (including radar commands). The
 # observer above sees every actual periodic report; it never consumes bytes.
 ld2410:
+  id: radar_module
   uart_id: radar_uart
 
 binary_sensor:
@@ -126,6 +127,12 @@ interval:
   - interval: 50ms
     then:
       - lambda: |-
+          // Independent of MQTT. A lost "leave configuration mode" command would
+          // otherwise leave the radar silent until its next power cycle.
+          if (habitatio_esp32::radar.restart_due(millis())) {
+            ESP_LOGW("habitatio", "No radar reports; restarting the radar module");
+            id(radar_module).restart_and_read_all_info();
+          }
           auto send = [&](int channel, const char *payload, uint8_t qos, bool retain) {
             const char *topic = channel == 0 ? "presence/${sensor_id}/state" :
                                 channel == 1 ? "presence/${sensor_id}/availability" :

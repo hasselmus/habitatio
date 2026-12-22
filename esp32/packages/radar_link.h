@@ -12,6 +12,8 @@ class RadarLink {
  public:
   static constexpr uint32_t heartbeat_ms = 15000;
   static constexpr uint32_t radar_timeout_ms = 5000;
+  static constexpr uint32_t restart_first_ms = 60000;
+  static constexpr uint32_t restart_max_ms = 960000;
 
   void feed(const uint8_t *bytes, size_t count, uint32_t now) {
     for (size_t i = 0; i < count; ++i) {
@@ -24,6 +26,20 @@ class RadarLink {
     // Latch expiry so a long outage cannot become valid again on millis wrap.
     if (valid_ && uint32_t(now - last_frame_) >= radar_timeout_ms) valid_ = false;
     return valid_;
+  }
+
+  // True when a silent radar should be restarted: after one minute without any
+  // well-formed report, then at doubling intervals up to 16 minutes. Calibration
+  // reports count as activity, so a calibrating radar is never interrupted.
+  bool restart_due(uint32_t now) {
+    if (!watching_) {
+      watching_ = true;  // Allow a full wait from the first check after boot.
+      quiet_since_ = now;
+    }
+    if (uint32_t(now - quiet_since_) < restart_wait_) return false;
+    quiet_since_ = now;
+    restart_wait_ = restart_wait_ < restart_max_ms / 2 ? restart_wait_ * 2 : restart_max_ms;
+    return true;
   }
 
   // Reset only MQTT publication bookkeeping; UART reception continues.
@@ -88,6 +104,8 @@ class RadarLink {
   bool sent_state_ = false, health_sent_ = false, health_valid_ = false;
   uint8_t target_ = 0, sent_target_ = 0;
   uint32_t last_frame_ = 0, last_state_ = 0, last_health_ = 0;
+  bool watching_ = false;
+  uint32_t quiet_since_ = 0, restart_wait_ = restart_first_ms;
 
   void discard(size_t n) {
     used_ -= n;
@@ -111,11 +129,16 @@ class RadarLink {
       const bool basic = buffer_[6] == 2 && length == 13;
       const bool engineering = buffer_[6] == 1 && length > 13;
       if ((basic || engineering) && buffer_[7] == 0xaa &&
-          buffer_[end - 2] == 0x55 && buffer_[end - 1] == 0 &&
-          buffer_[8] <= 3) {
-        target_ = buffer_[8];
-        last_frame_ = now;
-        valid_ = true;
+          buffer_[end - 2] == 0x55 && buffer_[end - 1] == 0) {
+        watching_ = true;
+        quiet_since_ = now;
+        restart_wait_ = restart_first_ms;
+        // Other status codes include calibration. They give no occupancy reading.
+        if (buffer_[8] <= 3) {
+          target_ = buffer_[8];
+          last_frame_ = now;
+          valid_ = true;
+        }
       }
       discard(end + 4);
     }
