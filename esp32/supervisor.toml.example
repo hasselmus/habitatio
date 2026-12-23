@@ -1,5 +1,5 @@
 # ESP32 nodes only; use the actual sensor_id values, not the hostnames.
-ids = ["kitchen-esp"]
+ids = ["radar1"]
 
 [mqtt]
 host = "localhost"

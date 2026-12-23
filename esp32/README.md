@@ -1,48 +1,50 @@
-# Habitatio on ESP32-S3-Zero (N8R8) + LD2410C
+# ESP32 radar sensor: step-by-step guide
 
-A small, always-on UART radar node for the existing Habitatio MQTT broker on a
-central Raspberry Pi. It can coexist with the Linux UART/BLE nodes; Homebridge
-and MQTTThing require no modification when replacing a node with the same ID.
+This guide builds one room sensor from an ESP32 board and an LD2410C radar.
+The sensor reports over Wi-Fi to the MQTT broker (Mosquitto) on your central
+Raspberry Pi, and Homebridge can show it in Apple Home.
 
-## Hardware
+You flash and test the bare ESP32 first, and solder the radar on afterwards:
 
-Use the Waveshare ESP32-S3-Zero **N8R8** (8 MB flash, 8 MB octal PSRAM), not
-the N4R2 variant. Use an ordinary regulated 5 V USB supply rated at least 1 A
-(2 A preferred) and a data-capable USB-C cable. Mount both boards indoors in a
-non-metallic enclosure with the radar antenna facing the room, away from
-metal, other boards or wires. Keep the ESP antenna clear, too.
+1. [Check that you have everything](#1-check-that-you-have-everything)
+2. [Install the tools on the Pi](#2-install-the-tools-on-the-pi)
+3. [Enter your settings and build the firmware](#3-enter-your-settings-and-build-the-firmware)
+4. [Flash the bare ESP32](#4-flash-the-bare-esp32)
+5. [Test the bare ESP32](#5-test-the-bare-esp32)
+6. [Solder the radar](#6-solder-the-radar)
+7. [Test the radar](#7-test-the-radar)
+8. [Add the sensor to Apple Home](#8-add-the-sensor-to-apple-home)
 
-Wire with power OFF. Use the actual pad labels, not physical pin numbers:
+Run every command on the central Pi, for example over SSH. The sensor is called
+`radar1` throughout. That is only an example name, and you can
+[use another](#use-another-name-or-add-another-sensor).
 
-| Waveshare pad | LD2410C pin |
-| --- | --- |
-| 5V (USB VBUS) | VCC |
-| GND | GND |
-| GP4 / GPIO4 (UART TX) | RX |
-| GP5 / GPIO5 (UART RX) | TX |
+> **Already started with `kitchen.yaml`?** An earlier version of this guide used
+> the name `kitchen`. Your files still work. Keep them, and read `kitchen.yaml`
+> for `radar1.yaml`, `kitchen-esp` for `radar1` in MQTT topics, and
+> `habitatio-kitchen-esp` for `habitatio-radar1`.
 
-Leave OUT unused. The radar requires 5 V supply and uses 3.3 V logic. Never
-connect 5 V to an ESP32 GPIO or the 3V3 pad. Confirm the 5 V pad is connected
-to USB VBUS on your exact board revision before powering the radar this way;
-do not feed USB and a second 5 V source simultaneously. For the first USB
-flash use only the bare ESP32; attach the radar after disconnecting USB.
+## 1. Check that you have everything
 
-UART is 256000 baud, 8N1. If your radar has been configured to another baud
-rate, return it to 256000 with HLKRadarTool first. Existing sensitivity and
-vacancy settings are not automatically changed. The ESP's Bluetooth radio
-is not needed for this wired node; the radar's own Bluetooth can be used
-for tuning. The S3 can support BLE in later projects.
+- **Waveshare ESP32-S3-Zero, version N8R8** (8 MB flash, 8 MB PSRAM). The version
+  with 4 MB flash does not work with this firmware.
+- **HLK-LD2410C radar**, four short wires and a soldering iron.
+- **USB-C cable that carries data.** Many charging cables do not.
+- **USB charger**, 5 V and at least 1 A, to power the finished sensor.
+- **Central Raspberry Pi** with 64-bit Raspberry Pi OS and a working Mosquitto
+  broker. If you have no broker yet, do
+  [section 1 of the main README](../README.md#1-set-up-mqtt-on-the-pi-4b) first.
+- **Your MQTT username and password**, and the name and password of a
+  **2.4 GHz** Wi-Fi network. The ESP32 cannot use 5 GHz.
 
-Board [documentation](https://docs.waveshare.com/ESP32-S3-Zero),
-[ESPHome LD2410 documentation](https://esphome.io/components/sensor/ld2410/).
+Do not solder anything yet. If the radar is already soldered on, leave it on,
+check the joints for short circuits, and follow the same steps.
 
-## Central Pi: first-time setup
+## 2. Install the tools on the Pi
 
-Run on the Raspberry Pi 4B (`pi.local`) or the central Pi at another site.
-Use 64-bit Raspberry Pi OS. The existing Mosquitto and Homebridge
-installations are reused. Do not create a second MQTT broker/password file.
-
-As your normal Pi SSH user (assumed `pi` in the systemd example):
+ESPHome is the program that builds the firmware and installs it on the ESP32.
+These commands install it and download this repository to
+`/opt/habitatio-esphome`:
 
 ```sh
 sudo apt install git python3-venv mosquitto-clients
@@ -51,73 +53,281 @@ cd /opt/habitatio-esphome
 git clone -b esp32-s3-radar https://github.com/hasselmus/habitatio.git repo
 python3 -m venv venv
 venv/bin/pip install 'esphome==2026.12.1'
-cd repo/esp32
-umask 077
-cp kitchen.yaml.example kitchen.yaml
+```
+
+## 3. Enter your settings and build the firmware
+
+**Run these two lines now, and again whenever you open a new SSH session.** They
+take you to the right folder and make the `esphome` command available:
+
+```sh
+cd /opt/habitatio-esphome/repo/esp32
+export PATH=/opt/habitatio-esphome/venv/bin:$PATH
+```
+
+Make your own copies of the two settings files:
+
+```sh
+cp radar1.yaml.example radar1.yaml
 cp secrets.yaml.example secrets.yaml
+chmod 600 secrets.yaml
+```
+
+Print the Pi's IP address and a new random key. You need both in a moment:
+
+```sh
+hostname -I
 openssl rand -base64 32
 ```
 
-If the feature has been merged, the clone can use the default branch instead.
-Paste the generated Base64 key into the kitchen_esp_api_key field in
-`secrets.yaml`; enter your existing MQTT credentials and 2.4 GHz Wi-Fi
-details. Set mqtt_host to the stable LAN address of the central Pi (DHCP
-reservation recommended). Use the same key for the encrypted API and OTA;
-generate a different key for every additional node. Never commit secrets or
-build outputs. Files containing passwords and firmware builds are private.
-MQTT port 1883 uses plaintext on the trusted LAN, as does the existing setup;
-do not expose it or the OTA/API ports on the internet.
+Open the secrets file with `nano secrets.yaml` and replace the values between the
+quotation marks:
 
-```sh
-chmod 600 secrets.yaml
-export PATH=/opt/habitatio-esphome/venv/bin:$PATH
-esphome config kitchen.yaml
-esphome compile kitchen.yaml
-```
-
-A first build downloads the compiler and ESP-IDF; subsequent ones use the
-cache. It can take several minutes or longer on a Pi 4B. Only build one
-node at a time; reduce `esphome.compile_process_limit` to 1 if memory is
-tight. Aim to keep the tested ESPHome version pinned until an intentional
-upgrade with a test flash.
-
-## Flash and test
-
-USB-connect the bare S3 to the central Pi, holding BOOT while plugging it
-in (or hold BOOT, press RESET, release RESET, then release BOOT).
-Find the USB serial port:
-
-```sh
-ls /dev/ttyACM* /dev/serial/by-id/ 2>/dev/null
-esphome run kitchen.yaml --device /dev/ttyACM0
-```
-
-Use the actual device path; if permissions fail, add your account to dialout
-and log in again. If bootloader flashing succeeds but the device stays in
-download mode, disconnect and reconnect normally. Firmware can also be
-built on the central Pi and the generated factory image flashed from another
-computer if local USB access is inconvenient.
-
-Disconnect, wire the radar, then power up from the USB charger.
-The test ID is deliberately **kitchen-esp**, separate from the existing
-kitchen Linux node. Verify the topic stream on the Pi (enter the existing
-MQTT password when prompted):
-
-```sh
-read -rsp 'MQTT password: ' mqtt_password; printf '\n'
-mosquitto_sub -h localhost -u habitatio -P "$mqtt_password" -q 1 \
-  -t 'presence/kitchen-esp/+' -t 'habitatio/kitchen-esp/#' -v
-unset mqtt_password
-```
-
-| Topic | Payload / semantics |
+| Setting | What to enter |
 | --- | --- |
-| presence/kitchen-esp/state | JSON booleans occupied and moving; QoS 1, non-retained |
-| presence/kitchen-esp/availability | online or offline; retained, QoS 1 |
-| habitatio/kitchen-esp/health | JSON radar_valid boolean every 15 seconds and on validity change; QoS 0, non-retained |
-| habitatio/kitchen-esp/rssi | Wi-Fi RSSI in dBm, every 30 seconds |
-| habitatio/kitchen-esp/uptime | Seconds since boot, every 30 seconds |
-| habitatio/kitchen-esp/log | Warning/error diagnostics |
+| `wifi_ssid` | Name of your 2.4 GHz Wi-Fi network |
+| `wifi_password` | Wi-Fi password |
+| `mqtt_host` | The Pi's IP address: the first one `hostname -I` printed |
+| `mqtt_user` | Your MQTT username |
+| `mqtt_password` | Your MQTT password |
+| `radar1_api_key` | The whole line `openssl` printed, including the final `=` |
+
+Save with Ctrl+O and Enter, then leave with Ctrl+X. In your router, reserve the
+Pi's IP address so that it does not change later.
+
+You do not need to edit `radar1.yaml`. Build the firmware:
+
+```sh
+esphome compile radar1.yaml
+```
+
+The first build downloads a lot and can take a long time on a Pi. Later builds
+are faster.
+
+**Continue when you see** `Successfully compiled program.`
+
+## 4. Flash the bare ESP32
+
+1. Hold down the **BOOT** button on the ESP32.
+2. While holding it, connect the board to a USB port on the Pi.
+3. Wait two seconds, then release BOOT. The board is now waiting for firmware.
+4. Find its port:
+
+   ```sh
+   ls /dev/ttyACM*
+   ```
+
+   This normally prints `/dev/ttyACM0`. If it prints an error or nothing, go to
+   [The Pi does not find the board](#the-pi-does-not-find-the-board).
+5. Install the firmware. If your port has another number, change it here:
+
+   ```sh
+   esphome run radar1.yaml --device /dev/ttyACM0 --no-logs
+   ```
+
+   **Continue when you see** `Successfully uploaded program.`
+6. **Unplug the board, then plug it in again without touching BOOT.** This starts
+   the new firmware. Always do this, because the board may otherwise keep
+   waiting for firmware.
+
+## 5. Test the bare ESP32
+
+Leave the board plugged into the Pi and listen for its messages:
+
+```sh
+read -rsp 'MQTT password: ' mqtt_password; echo
+mosquitto_sub -h localhost -u habitatio -P "$mqtt_password" -v \
+  -t 'presence/radar1/#' -t 'habitatio/radar1/#'
+```
+
+If your MQTT username is not `habitatio`, change it after `-u`. Within about
+30 seconds you should see lines like these:
+
+```text
+presence/radar1/availability offline
+habitatio/radar1/health {"radar_valid":false}
+habitatio/radar1/rssi -58
+```
+
+**The test has passed when the `health` line appears and repeats every
+15 seconds.** The firmware, Wi-Fi and MQTT all work. `false` and `offline` are
+correct here, because no radar is connected. Ignore any warning about a missing
+radar for the same reason.
+
+No `health` line after a minute? Go to
+[The bare board sends nothing](#the-bare-board-sends-nothing). Do not solder until
+this test passes.
+
+Press Ctrl+C to stop listening.
+
+## 6. Solder the radar
+
+**Unplug the ESP32 first.** Then connect four wires, going by the labels printed
+on the boards:
+
+| ESP32 | Radar |
+| --- | --- |
+| 5V | VCC |
+| GND | GND |
+| GP4 | RX |
+| GP5 | TX |
+
+- Leave the radar's OUT pin unconnected.
+- Never connect 5V to the ESP32's 3V3 pad or to a GP pad. That can destroy it.
+- Check for solder bridges between neighbouring pads before you apply power.
+
+You will not need to unsolder the radar later. Updates go over Wi-Fi, and GP4 and
+GP5 are not used for flashing.
+
+## 7. Test the radar
+
+1. Plug the ESP32 into the USB charger, or back into the Pi. Do not touch BOOT.
+2. Run the listening command from [step 5](#5-test-the-bare-esp32) again.
+3. Within about 15 seconds you should see:
+
+   ```text
+   presence/radar1/state {"occupied":true,"moving":true}
+   presence/radar1/availability online
+   habitatio/radar1/health {"radar_valid":true}
+   ```
+
+   **`"radar_valid":true` means the radar works.** If it stays `false`, go to
+   [The radar stays invalid](#the-radar-stays-invalid).
+4. Try it out:
+   - Walk around: `occupied` and `moving` are both `true`.
+   - Stand or sit still: `occupied` stays `true`, and `moving` becomes `false`.
+   - Leave the radar's view: after a delay, both become `false`.
+
+Then mount the sensor indoors in a non-metallic box, with the radar's antenna side
+facing the room. Keep metal and wires away from the front of the radar and from
+the ESP32's antenna.
+
+## 8. Add the sensor to Apple Home
+
+Follow [section 5 of the main README](../README.md#5-expose-sensors-to-homekit).
+In the example there, replace `presence/kitchen/` with `presence/radar1/` in both
+topics, and choose your own `name`.
+
+The sensor is now finished. The rest of this page is for when you need it.
+
+## If something goes wrong
+
+### The Pi does not find the board
+
+`ls /dev/ttyACM*` finds nothing when the Pi has not detected the ESP32 over USB.
+Try these in order, and repeat the BOOT procedure from step 4 each time:
+
+1. Check that the board is plugged into the Pi and that you run the command on
+   the Pi, not on your own computer.
+2. Try another USB cable, one you know carries data. This is the most common cause.
+3. Try another USB port, directly on the Pi and not through a hub.
+4. Run `lsusb` and look for `Espressif`:
+   - **Listed, but still no port:** run `sudo modprobe cdc_acm` and check again.
+   - **Not listed:** run `sudo dmesg | tail -n 20` just after plugging in the
+     board. No new lines points to the cable or the board. Lines with `error -71`
+     or `unable to enumerate` point to a bad cable or connection, or weak power.
+
+### Permission denied when flashing
+
+Run `sudo usermod -aG dialout "$USER"`, log out of the Pi, log in again and repeat
+step 4.
+
+### The bare board sends nothing
+
+1. If `mosquitto_sub` itself prints an error, the username or password you typed
+   is wrong, or Mosquitto is not running.
+2. Unplug the board and plug it in again **without** touching BOOT. Wait a minute.
+3. Look at the board's own log. Press Ctrl+C to leave it:
+
+   ```sh
+   esphome logs radar1.yaml --device /dev/ttyACM0
+   ```
+
+| The log shows | What to do |
+| --- | --- |
+| Repeated `wifi` lines, such as `No matching network found` or `Connecting to network failed` | Check `wifi_ssid` and `wifi_password`, and that the network is 2.4 GHz |
+| Repeated `mqtt` lines, such as `Disconnected` | Check `mqtt_host`, `mqtt_user` and `mqtt_password` |
+| `waiting for download` | The board is still waiting for firmware. Replug it without touching BOOT |
+| Nothing at all | Normal for a board that works, since it only logs while connecting or when something is wrong. If the `health` line is still missing, repeat step 4 |
+
+After changing `secrets.yaml`, repeat step 4 to install the new settings.
+
+### The radar stays invalid
+
+1. Unplug the power and check the wires. GP4 goes to the radar's **RX**, and GP5
+   to its **TX**. Swapping these two is the most common mistake.
+2. Check that VCC goes to 5V and not to 3V3, and look for weak joints.
+3. If you have ever changed the radar's baud rate, set it back to 256000 with the
+   HLKRadarTool phone app.
+
+## Update the firmware over Wi-Fi
+
+Run the two lines from the start of [step 3](#3-enter-your-settings-and-build-the-firmware),
+then:
+
+```sh
+git pull
+esphome run radar1.yaml --device habitatio-radar1.local --no-logs
+```
+
+If the Pi cannot find `habitatio-radar1.local`, use the sensor's IP address from
+your router instead. To see the log over Wi-Fi, run
+`esphome logs radar1.yaml --device habitatio-radar1.local`.
+
+## Use another name or add another sensor
+
+Every sensor needs its own name, settings file and key. For a sensor called `hall`:
+
+1. Copy the template: `cp radar1.yaml.example hall.yaml`
+2. In `hall.yaml`, change `habitatio-radar1` to `habitatio-hall`, `radar1` to
+   `hall`, and `radar1_api_key` to `hall_api_key`.
+3. Run `openssl rand -base64 32` and add the result to `secrets.yaml` on a new
+   line: `hall_api_key: "THE_NEW_KEY"`
+4. Follow the guide from `esphome compile`, using `hall` wherever it says `radar1`.
+
+If the main README's Raspberry Pi version of the sensor already uses a name, choose
+a different one here. Two sensors must never share a name.
+
+## Optional: log when a sensor stops working
+
+The supervisor is a small service on the Pi that writes to the system log when a
+sensor goes silent or its radar fails. It does not send notifications or change
+anything in Apple Home.
+
+Run the two lines from the start of step 3, then create its settings file:
+
+```sh
+cp supervisor.toml.example supervisor.toml
+chmod 600 supervisor.toml
+nano supervisor.toml
+```
+
+Enter your MQTT username and password. In `ids`, list your sensors, for example
+`["radar1", "hall"]`. If your login on the Pi is not `pi`, also change `User=pi` in
+`habitatio-esp-supervisor.service`. Then start it:
+
+```sh
+sudo install -m 0644 habitatio-esp-supervisor.service /etc/systemd/system/
+sudo systemctl daemon-reload
+sudo systemctl enable --now habitatio-esp-supervisor
+journalctl -u habitatio-esp-supervisor -f
+```
+
+After editing `supervisor.toml`, run
+`sudo systemctl restart habitatio-esp-supervisor`.
+
+## Technical reference
+
+You do not need this section to build or use a sensor.
+
+| Topic | Payload |
+| --- | --- |
+| presence/radar1/state | JSON booleans occupied and moving; QoS 1, not retained |
+| presence/radar1/availability | online or offline; QoS 1, retained |
+| habitatio/radar1/health | JSON boolean radar_valid, every 15 seconds and on change; QoS 0 |
+| habitatio/radar1/rssi | Wi-Fi signal strength in dBm, every 30 seconds |
+| habitatio/radar1/uptime | Seconds since start, every 30 seconds |
+| habitatio/radar1/log | Warnings and errors |
 
 A state report is sent on a change and at least every 15 seconds while the
 radar is valid, plus on reconnect. State is sent before online availability.
@@ -140,7 +350,14 @@ observer never consumes bytes from the UART. ESP-IDF MQTT may retransmit
 unacknowledged QoS 1 publishes; clients must treat messages idempotently.
 No application-level backlog of readings is replayed.
 
-### Acceptance checks before using lighting automations
+The radar UART runs at 256000 baud, 8N1. MQTT on port 1883 is unencrypted, so keep
+it and the sensor's ports 3232 (updates) and 6053 (logs) on your local network.
+Shared firmware settings are in packages/radar.yaml.
+
+### Bench tests for firmware changes
+
+These go further than step 7. Test 2 needs a removable radar connector, so skip it
+on a soldered sensor.
 
 1. Walk, stand still, leave, and wait for the radar's normal vacancy delay:
    check both flags and the 15 s heartbeat while unchanged.
@@ -151,87 +368,20 @@ No application-level backlog of readings is replayed.
    Reconnect and verify a valid live reading arrives before online.
 3. Switch off the whole ESP; look for last will offline and eventual missing
    node heartbeat. Restore power and verify clean recovery.
-4. Temporarily interrupt Wi-Fi or broker access for the **test node**; check
+4. Temporarily interrupt Wi-Fi or broker access for the node; check
    recovery and absence of dangerous stale vacancy on reconnection. Do not
    stop the production broker merely to test one node.
 5. Perform an authenticated OTA update and check that availability and
    readings recover after the restart.
 
-## Remote management
-
-From the central Pi, use the same YAML/configuration directory:
-
-```sh
-cd /opt/habitatio-esphome/repo/esp32
-export PATH=/opt/habitatio-esphome/venv/bin:$PATH
-esphome logs kitchen.yaml --device habitatio-kitchen-esp.local
-esphome run kitchen.yaml --device habitatio-kitchen-esp.local
-```
-
-The first command streams encrypted API logs; the second compiles, updates
-and streams logs. Use the actual LAN IP in place of .local if mDNS does
-not resolve. OTA and API use their default ports 3232 and 6053. OTA has
-ESPHome safe-mode recovery (USB is the final fallback). No SSH daemon,
-package manager, SD card, or Home Assistant is needed at the edge.
-If desired, install ESPHome Device Builder on the central Pi separately
-(Docker on ARM64); ESPHome's old standalone CLI dashboard command is no
-longer present in this version. The CLI works without Device Builder.
-
-High-level configuration is centralised in packages/radar.yaml. Add rooms
-by copying kitchen.yaml.example to <room>.yaml, setting a unique node_name
-and sensor_id, and adding a new per-node encryption key in secrets.yaml.
-The existing Linux and ESP32 nodes can run concurrently with different IDs.
-
-## Central supervision (optional but recommended)
-
-The ESPHome API checks the controller connectivity; the existing MQTT
-availability concerns the radar, not merely the ESP. The included Python
-supervisor distinguishes a live node with invalid radar frames from a silent
-node and a missing/stale state report. It uses Paho MQTT, installed by
-ESPHome in the virtual environment, and standard Python; it never publishes
-or changes HomeKit. It does not interpret stale readings as vacancy.
-
-```sh
-cd /opt/habitatio-esphome/repo/esp32
-umask 077
-cp supervisor.toml.example supervisor.toml
-# Edit mqtt.username/password and ids to match commissioned ESP nodes.
-chmod 600 supervisor.toml
-# Change User=pi in the service file if your central Pi login differs.
-sudo install -m 0644 habitatio-esp-supervisor.service /etc/systemd/system/
-sudo systemctl daemon-reload
-sudo systemctl enable --now habitatio-esp-supervisor
-journalctl -u habitatio-esp-supervisor -f
-```
-
-It logs only health transitions, not household occupancy; a missing live
-heartbeat is detected within 45 s. Healthy, UART/radar invalid, stale state,
-node silent and broker unavailable are separate conditions. Add each ESP
-sensor_id to ids and restart the service after editing its TOML.
-
-The supervisor is advisory. It does not alter Homebridge; automatic lighting
-off rules should still require fresh vacancy and fall back safely during
-outages. MQTTThing uses availability as configured in the main README, but
-HomeKit does not gain a separate 45 s expiry from this watchdog.
-
-## Replace an existing node
-
-Stop/disable the Pi service for the same production room (for example
-`sudo systemctl disable --now habitatio@kitchen` on roo.local). Change only
-sensor_id in kitchen.yaml to kitchen (keep node_name unique/stable) and
-update by OTA. Update the supervisor ids accordingly. Never run two
-publishers on the same presence/<id>/ topics, even though their MQTT client
-IDs differ. The existing Homebridge topic subscriptions remain valid.
-To roll back, power off the ESP before restarting the old Pi service.
-
-## Validation
+### Software checks
 
 ```sh
 g++ -std=c++17 -Wall -Wextra -Werror -pedantic tests/radar_link.cpp -o /tmp/radar_link_test
 /tmp/radar_link_test
 python3 -m unittest discover -s tests -v
-esphome config kitchen.yaml
-esphome compile kitchen.yaml
+esphome config radar1.yaml
+esphome compile radar1.yaml
 ```
 
 The unit tests exercise frame validation, fragmented/combined UART reads,
