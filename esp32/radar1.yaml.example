@@ -1,0 +1,16 @@
+# One file like this per sensor. "radar1" is only an example name.
+# Every sensor needs its own node_name, sensor_id and key.
+substitutions:
+  node_name: habitatio-radar1
+  sensor_id: radar1
+
+packages:
+  radar: !include packages/radar.yaml
+
+api:
+  encryption:
+    key: !secret radar1_api_key
+
+ota:
+  - platform: esphome
+    encryption:
