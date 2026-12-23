@@ -74,5 +74,27 @@ int main() {
   messages.clear();
   combined.poll(100, true, send);
   assert(messages.size()==4 && messages[1].payload=="{\"occupied\":true,\"moving\":true}");
+  // A silent radar is restarted after 60 s, then at doubling intervals to 16 min.
+  RadarLink silent;
+  uint32_t at = 5000000;  // The first check starts the wait, whatever the clock.
+  assert(!silent.restart_due(at));
+  for (uint32_t wait : {60000u, 120000u, 240000u, 480000u, 960000u, 960000u}) {
+    assert(!silent.restart_due(at + wait - 1));
+    at += wait;
+    assert(silent.restart_due(at));
+    assert(!silent.restart_due(at));
+  }
+  // Any well-formed report resets the wait, including calibration status 4.
+  auto calibration = frame(4);
+  silent.feed(calibration.data(), calibration.size(), at + 1000);
+  assert(!silent.fresh(at + 1000));
+  assert(!silent.restart_due(at + 60999));
+  assert(silent.restart_due(at + 61000));
+  // Corrupt reports are not activity; the timer survives millis rollover.
+  RadarLink wrap;
+  wrap.feed(r.data(), r.size(), 0xffffff00u);
+  wrap.feed(bad.data(), bad.size(), 0x00000100u);
+  assert(!wrap.restart_due(0xffffff00u + 59999u));
+  assert(wrap.restart_due(0xffffff00u + 60000u));
   std::cout << "RadarLink tests passed\n";
 }

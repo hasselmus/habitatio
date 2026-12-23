@@ -336,6 +336,13 @@ Vacant is two false values. The controller does not fabricate vacancy.
 Radar freshness is checked independently of Wi-Fi or MQTT connectivity.
 After five seconds without a complete valid occupancy report it publishes
 offline (within the 50 ms examination interval under normal scheduling).
+If no well-formed report arrives for 60 seconds, the ESP restarts the radar
+module over UART and retries after 2, 4, 8 and then every 16 minutes until
+reports return. Each attempt is logged as a warning on the log topic. The ESP
+itself stays online, sensitivity settings are kept, and no occupancy is
+invented meanwhile. This recovers a radar left in configuration mode; it cannot
+fix wiring, a wrong baud rate or a radar that ignores commands. Tuning with
+HLKRadarTool may be interrupted if it stops reports for over a minute.
 On abrupt power/network loss Mosquitto publishes the retained MQTT last will
 after detecting connection loss; this is not instantaneous. MQTT keepalive
 is 15 seconds. The ESP reconnects automatically; an extended Wi-Fi outage
@@ -365,7 +372,10 @@ on a soldered sensor.
    removed if not using a safe removable signal connector). Test with a
    switch or removable UART connection while running if available. Confirm
    offline within about 5 s of stopping the frames, and health radar_valid=false.
-   Reconnect and verify a valid live reading arrives before online.
+   Reconnect and verify a valid live reading arrives before online. Leave it
+   disconnected for over a minute once and check for the restart warning on
+   the log topic. Power-cycle the node about ten times: it must come online
+   every time.
 3. Switch off the whole ESP; look for last will offline and eventual missing
    node heartbeat. Restore power and verify clean recovery.
 4. Temporarily interrupt Wi-Fi or broker access for the node; check
@@ -385,7 +395,7 @@ esphome compile radar1.yaml
 ```
 
 The unit tests exercise frame validation, fragmented/combined UART reads,
-unchanged reports, state changes, timeout, malformed/calibration frames,
+unchanged reports, state changes, timeout, silent-radar restart timing, malformed/calibration frames,
 reconnection and send failure; supervisor tests cover retained messages,
 freshness, invalid radar and missing node signals. Actual hardware, RF range,
 and the HomeKit end-to-end commissioning checks must still be verified.
