@@ -1,4 +1,5 @@
 #include "../packages/radar_link.h"
+#include <algorithm>
 #include <cassert>
 #include <string>
 #include <vector>
@@ -10,9 +11,15 @@ struct Message {
 int main() {
   RadarLink link;
   std::vector<Message> messages;
+  std::vector<std::string> details;  // Kept apart from the presence messages.
   int reject = -1;
   auto send = [&](int channel, const char *payload, int qos, bool retain) {
     if (channel == reject) return false;
+    if (channel == 3) {
+      assert(qos == 0 && !retain);
+      details.push_back(payload);
+      return true;
+    }
     messages.push_back({channel, payload, qos, retain});
     return true;
   };
@@ -96,5 +103,58 @@ int main() {
   wrap.feed(bad.data(), bad.size(), 0x00000100u);
   assert(!wrap.restart_due(0xffffff00u + 59999u));
   assert(wrap.restart_due(0xffffff00u + 60000u));
+  // Radar details: at most one per second, immediately after a reconnect.
+  RadarLink detail;
+  auto report = frame(3);
+  const uint8_t values[] = {0x2c, 0x01, 60, 0xf4, 0x01, 45, 0x90, 0x01};
+  std::copy(std::begin(values), std::end(values), report.begin() + 9);
+  details.clear();
+  detail.poll(0, true, send);
+  assert(details.empty());  // No made-up values before the first report.
+  detail.feed(report.data(), report.size(), 100);
+  detail.poll(100, true, send);
+  detail.poll(1099, true, send);
+  const std::string basic = "{\"moving\":true,\"moving_cm\":300,\"moving_signal\":60,"
+      "\"still\":true,\"still_cm\":500,\"still_signal\":45,\"detection_cm\":400";
+  assert(details.size() == 1 && details[0] == basic + "}");
+  detail.poll(1100, true, send);
+  assert(details.size() == 2);
+  detail.poll(1150, false, send);
+  detail.poll(1200, true, send);
+  assert(details.size() == 3);
+  // Gate details carry nine signals of each kind; the largest message must fit.
+  auto gates = frame(3, true);
+  std::copy(std::begin(values), std::end(values), gates.begin() + 9);
+  for (int i = 0; i < 9; ++i) { gates[19 + i] = 10 + i; gates[28 + i] = 20 + i; }
+  gates[37] = 128;
+  detail.feed(gates.data(), gates.size(), 2000);
+  detail.poll(2200, true, send);
+  assert(details.back() == basic + ",\"moving_gates\":[10,11,12,13,14,15,16,17,18],"
+      "\"still_gates\":[20,21,22,23,24,25,26,27,28],\"light\":128}");
+  std::fill(gates.begin() + 9, gates.begin() + 39, 0xff);
+  detail.feed(gates.data(), gates.size(), 3000);
+  detail.poll(3200, true, send);
+  assert(details.back().substr(details.back().size() - 13) == ",\"light\":255}");
+  detail.feed(report.data(), report.size(), 4000);  // Back to basic reports.
+  detail.poll(4200, true, send);
+  assert(details.back() == basic + "}");
+  const size_t sent = details.size();
+  detail.poll(9100, true, send);  // Radar silent: no stale details.
+  assert(details.size() == sent);
+  // Status LED: off, calibrating, faults, then readings.
+  using Light = RadarLink::Light;
+  RadarLink led;
+  assert(led.light(0, true, false, true) == Light::NO_RADAR);
+  auto show = [&](uint8_t status) {
+    auto f = frame(status);
+    led.feed(f.data(), f.size(), 100);
+    return led.light(100, true, false, true);
+  };
+  assert(show(0) == Light::VACANT && show(2) == Light::STILL);
+  assert(show(1) == Light::MOVING && show(3) == Light::MOVING);
+  assert(led.light(100, false, false, true) == Light::NO_MQTT);
+  assert(led.light(100, true, true, true) == Light::CALIBRATING);
+  assert(led.light(100, true, true, false) == Light::OFF);
+  assert(led.light(5100, true, false, true) == Light::NO_RADAR);
   std::cout << "RadarLink tests passed\n";
 }
