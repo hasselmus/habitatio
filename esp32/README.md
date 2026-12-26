@@ -50,7 +50,7 @@ These commands install it and download this repository to
 sudo apt install git python3-venv mosquitto-clients
 sudo install -d -o "$USER" -g "$(id -gn)" -m 0750 /opt/habitatio-esphome
 cd /opt/habitatio-esphome
-git clone -b esp32-s3-radar https://github.com/hasselmus/habitatio.git repo
+git clone https://github.com/hasselmus/habitatio.git repo
 python3 -m venv venv
 venv/bin/pip install 'esphome==2026.12.1'
 ```
