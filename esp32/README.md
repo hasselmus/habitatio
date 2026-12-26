@@ -152,7 +152,8 @@ habitatio/radar1/rssi -58
 **The test has passed when the `health` line appears and repeats every
 15 seconds.** The firmware, Wi-Fi and MQTT all work. `false` and `offline` are
 correct here, because no radar is connected. Ignore any warning about a missing
-radar for the same reason.
+radar for the same reason. A few other lines with settings are also normal, and
+the board's LED shines [magenta](#what-the-led-means).
 
 No `health` line after a minute? Go to
 [The bare board sends nothing](#the-bare-board-sends-nothing). Do not solder until
@@ -192,10 +193,13 @@ GP5 are not used for flashing.
    ```
 
    **`"radar_valid":true` means the radar works.** If it stays `false`, go to
-   [The radar stays invalid](#the-radar-stays-invalid).
+   [The radar stays invalid](#the-radar-stays-invalid). You also get a
+   `habitatio/radar1/radar` line every second and a list of the radar's settings.
+   Both are explained in [Tune the radar](#tune-the-radar).
 4. Try it out:
    - Walk around: `occupied` and `moving` are both `true`.
-   - Stand or sit still: `occupied` stays `true`, and `moving` becomes `false`.
+   - Stand or sit still: `occupied` stays `true`, and `moving` becomes `false` after
+     about 2 seconds.
    - Leave the radar's view: after a delay, both become `false`.
 
 Then mount the sensor indoors in a non-metallic box, with the radar's antenna side
@@ -209,6 +213,120 @@ In the example there, replace `presence/kitchen/` with `presence/radar1/` in bot
 topics, and choose your own `name`.
 
 The sensor is now finished. The rest of this page is for when you need it.
+
+## What the LED means
+
+| Colour | Meaning |
+| --- | --- |
+| Red | Movement |
+| Green | Someone is present but still |
+| Blue | Nobody detected |
+| White | Empty-room calibration is running |
+| Magenta | No valid reports from the radar |
+| Yellow | Radar works, but there is no connection to the MQTT broker |
+| Off | Switched off, or no power |
+
+The setting below switches the LED off, and it stays off after a power cut. Send
+`ON` to bring it back.
+
+```sh
+radar_set switch/status_led OFF
+```
+
+`radar_set` is defined in the next section.
+
+## Tune the radar
+
+The radar sees roughly 5 to 6 m in a 120° cone. It can also pick up movement
+**behind it** and through thin walls, for example a neighbour's. Everything here
+works over MQTT, so you do not need to be near the sensor.
+
+Define this helper once per SSH session, on the Pi:
+
+```sh
+read -rsp 'MQTT password: ' mqtt_password; echo
+radar_set() {
+  mosquitto_pub -h localhost -u habitatio -P "$mqtt_password" \
+    -t "habitatio/radar1/$1/command" -m "$2"
+}
+```
+
+### See what the radar detects
+
+```sh
+mosquitto_sub -h localhost -u habitatio -P "$mqtt_password" -v -t 'habitatio/radar1/radar'
+```
+
+One line arrives per second:
+
+```text
+{"moving":true,"moving_cm":310,"moving_signal":62,"still":true,"still_cm":480,"still_signal":41,"detection_cm":310}
+```
+
+| Field | Meaning |
+| --- | --- |
+| `moving`, `still` | Whether the radar sees a moving and a still target. Both can be true |
+| `moving_cm`, `still_cm` | Distance to each target. Ignore it when the matching flag is `false` |
+| `moving_signal`, `still_signal` | Strength of each target, 0 to 100 |
+| `detection_cm` | The radar's own overall detection distance |
+
+The radar measures distance but not direction, so a person 3 m behind it looks the
+same as one 3 m in front.
+
+For more detail, run `radar_set switch/gate_details ON`. The radar divides its
+range into nine steps of 0.75 m called gates, and each line then also contains:
+
+- `moving_gates` and `still_gates`: the signal in gates 0 to 8. Gate 4, for
+  example, covers about 3 to 3.75 m.
+- `light`: the radar's own light sensor, 0 to 255.
+
+A gate detects someone when its signal is higher than its threshold. Gate details
+switch off again when the radar restarts.
+
+### Calibrate the empty room
+
+The radar can measure the background signal and set all thresholds itself. This
+needs radar firmware 2.44 or later, which the topic
+`habitatio/radar1/sensor/radar_firmware/state` shows.
+
+1. Mount the sensor, with any shielding, where it will stay.
+2. Leave the room and close the door. Anyone moving within range **on the other
+   side of a wall** counts too. Calibrating while they move makes the radar less
+   sensitive at that distance, also inside your room.
+3. Run this from outside the room:
+
+   ```sh
+   radar_set button/calibrate_empty_room PRESS
+   ```
+
+4. Stay out for a minute, then check the result:
+
+   ```sh
+   mosquitto_sub -h localhost -u habitatio -P "$mqtt_password" -C 1 \
+     -t 'habitatio/radar1/sensor/calibration_result/state'
+   ```
+
+`Success` means the new thresholds are stored in the radar. `Refused` means that the
+radar's firmware is too old. After `Failed`, `Unconfirmed` or `Timed out`, try again.
+The sensor normally reports `offline` while it calibrates.
+
+Afterwards, check that the sensor still notices you at the far end of the room.
+
+### Change settings by hand
+
+The radar stores these itself, so they survive a power cut and firmware updates.
+
+| Command | What it does |
+| --- | --- |
+| `radar_set number/max_move_gate 8` | Furthest gate for movement, 2 to 8. 8 is full range |
+| `radar_set number/max_still_gate 8` | Furthest gate for still people, 2 to 8 |
+| `radar_set number/vacancy_delay 5` | Seconds without detection before the room counts as vacant |
+| `radar_set number/gate_4_move_threshold 30` | Movement threshold for gate 4. Higher is less sensitive, 100 ignores the gate |
+| `radar_set number/gate_4_still_threshold 40` | The same for still people |
+| `radar_set button/radar_factory_reset PRESS` | Undoes calibration and all changes in this table |
+
+The current values are on the same topics with `state` instead of `command`. The
+radar restarts after a change to the first three.
 
 ## If something goes wrong
 
@@ -328,10 +446,16 @@ You do not need this section to build or use a sensor.
 | habitatio/radar1/rssi | Wi-Fi signal strength in dBm, every 30 seconds |
 | habitatio/radar1/uptime | Seconds since start, every 30 seconds |
 | habitatio/radar1/log | Warnings and errors |
+| habitatio/radar1/radar | JSON snapshot of the newest radar report, at most once per second while valid; QoS 0, not retained |
+| habitatio/radar1/number, switch, button, sensor, binary_sensor | ESPHome entities for tuning; state retained, commands on .../command |
 
 A state report is sent on a change and at least every 15 seconds while the
 radar is valid, plus on reconnect. State is sent before online availability.
-A frame containing only a static target yields occupied=true, moving=false.
+A frame containing only a static target yields occupied=true, moving=false,
+except that moving stays true for 2 seconds after the last moving target. This
+stops it from toggling when a signal hovers around the radar's threshold. The LED
+follows the same rule. Vacancy is never delayed, and habitatio/radar1/radar shows
+the radar's own unfiltered flags.
 Vacant is two false values. The controller does not fabricate vacancy.
 Radar freshness is checked independently of Wi-Fi or MQTT connectivity.
 After five seconds without a complete valid occupancy report it publishes
@@ -396,12 +520,12 @@ esphome compile radar1.yaml
 
 The unit tests exercise frame validation, fragmented/combined UART reads,
 unchanged reports, state changes, timeout, silent-radar restart timing, malformed/calibration frames,
-reconnection and send failure; supervisor tests cover retained messages,
+reconnection, send failure, radar details and LED states; supervisor tests cover retained messages,
 freshness, invalid radar and missing node signals. Actual hardware, RF range,
 and the HomeKit end-to-end commissioning checks must still be verified.
 
-Reference build: ESPHome 2026.12.1 / ESP-IDF 6.1.1, ESP32-S3 8 MB flash,
-octal PSRAM; configuration validation and cross-compilation passed.
+Reference build (before radar details, calibration and the LED were added):
+ESPHome 2026.12.1 / ESP-IDF 6.1.1, ESP32-S3 8 MB flash, octal PSRAM; configuration validation and cross-compilation passed.
 Compiled application occupies approximately 0.90 MB of a 3.93 MB app
 partition; static RAM utilisation reported by the build was 110958 of
 341760 bytes (32.5%). These figures do not include dynamic runtime memory

@@ -92,6 +92,8 @@ uart:
 ld2410:
   id: radar_module
   uart_id: radar_uart
+  # With its fixed margin this ends before the 60 s silent-radar restart.
+  background_correction_duration: 30s
 
 binary_sensor:
   - platform: ld2410
@@ -101,6 +103,9 @@ binary_sensor:
     has_moving_target:
       name: Radar motion (diagnostic)
       internal: true
+    calibration:
+      id: calibrating
+      name: Calibrating
 
 sensor:
   - platform: wifi_signal
@@ -120,8 +125,97 @@ text_sensor:
       name: Radar firmware
     mac_address:
       name: Radar Bluetooth MAC
+    calibration_result:
+      name: Calibration result
   - platform: version
     name: ESPHome firmware
+
+# Settings below are stored in the radar itself and survive a power cut.
+# MQTT topics: habitatio/<id>/<number|button|switch>/<name>/command
+button:
+  - platform: ld2410
+    background_correction:
+      name: Calibrate empty room
+    factory_reset:
+      name: Radar factory reset
+
+number:
+  - platform: ld2410
+    timeout:
+      name: Vacancy delay
+    max_move_distance_gate:
+      name: Max move gate
+    max_still_distance_gate:
+      name: Max still gate
+    g0:
+      move_threshold:
+        name: Gate 0 move threshold
+      still_threshold:
+        name: Gate 0 still threshold
+    g1:
+      move_threshold:
+        name: Gate 1 move threshold
+      still_threshold:
+        name: Gate 1 still threshold
+    g2:
+      move_threshold:
+        name: Gate 2 move threshold
+      still_threshold:
+        name: Gate 2 still threshold
+    g3:
+      move_threshold:
+        name: Gate 3 move threshold
+      still_threshold:
+        name: Gate 3 still threshold
+    g4:
+      move_threshold:
+        name: Gate 4 move threshold
+      still_threshold:
+        name: Gate 4 still threshold
+    g5:
+      move_threshold:
+        name: Gate 5 move threshold
+      still_threshold:
+        name: Gate 5 still threshold
+    g6:
+      move_threshold:
+        name: Gate 6 move threshold
+      still_threshold:
+        name: Gate 6 still threshold
+    g7:
+      move_threshold:
+        name: Gate 7 move threshold
+      still_threshold:
+        name: Gate 7 still threshold
+    g8:
+      move_threshold:
+        name: Gate 8 move threshold
+      still_threshold:
+        name: Gate 8 still threshold
+
+switch:
+  - platform: ld2410
+    engineering_mode:
+      name: Gate details
+  - platform: template
+    id: led_enabled
+    name: Status LED
+    optimistic: true
+    restore_mode: RESTORE_DEFAULT_ON
+
+# On-board WS2812 of the ESP32-S3-Zero.
+light:
+  - platform: esp32_rmt_led_strip
+    id: status_led
+    internal: true
+    pin: GPIO21
+    num_leds: 1
+    chipset: WS2812
+    channel_colors: RGB
+    use_psram: false
+    gamma_correct: 1.0
+    default_transition_length: 0s
+    restore_mode: ALWAYS_OFF
 
 interval:
   - interval: 50ms
@@ -136,7 +230,35 @@ interval:
           auto send = [&](int channel, const char *payload, uint8_t qos, bool retain) {
             const char *topic = channel == 0 ? "presence/${sensor_id}/state" :
                                 channel == 1 ? "presence/${sensor_id}/availability" :
-                                               "habitatio/${sensor_id}/health";
+                                channel == 2 ? "habitatio/${sensor_id}/health" :
+                                               "habitatio/${sensor_id}/radar";
             return id(broker).publish(topic, payload, strlen(payload), qos, retain);
           };
           habitatio_esp32::radar.poll(millis(), id(broker).is_connected(), send);
+
+          using Light = habitatio_esp32::RadarLink::Light;
+          static Light shown = Light::OFF;
+          const Light wanted = habitatio_esp32::radar.light(
+              millis(), id(broker).is_connected(), id(calibrating).state, id(led_enabled).state);
+          if (wanted != shown) {
+            shown = wanted;
+            float r = 0, g = 0, b = 0;
+            switch (wanted) {
+              case Light::VACANT: b = 1; break;
+              case Light::STILL: g = 1; break;
+              case Light::MOVING: r = 1; break;
+              case Light::NO_RADAR: r = 1; b = 1; break;
+              case Light::NO_MQTT: r = 1; g = 1; break;
+              case Light::CALIBRATING: r = 1; g = 1; b = 1; break;
+              case Light::OFF: break;
+            }
+            auto call = id(status_led).make_call();
+            call.set_state(wanted != Light::OFF);
+            if (wanted != Light::OFF) {
+              call.set_rgb(r, g, b);
+              call.set_brightness(0.1f);
+            }
+            call.set_transition_length(0);
+            call.set_save(false);
+            call.perform();
+          }
