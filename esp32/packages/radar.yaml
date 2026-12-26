@@ -1,0 +1,142 @@
+# Included by a per-room YAML at the parent directory.
+esphome:
+  name: ${node_name}
+  friendly_name: Habitatio ${sensor_id}
+  min_version: 2026.12.1
+  includes:
+    - packages/radar_link.h
+
+esp32:
+  variant: esp32s3
+  flash_size: 8MB
+  framework:
+    type: esp-idf
+
+psram:
+  mode: octal
+  speed: 80MHz
+
+wifi:
+  ssid: !secret wifi_ssid
+  password: !secret wifi_password
+  reboot_timeout: 15min
+  power_save_mode: none
+
+logger:
+  level: INFO
+  hardware_uart: USB_SERIAL_JTAG
+  baud_rate: 115200
+
+api:
+  # Used for encrypted ESPHome management/logs, not for Home Assistant.
+  reboot_timeout: 0s
+
+mqtt:
+  id: broker
+  broker: !secret mqtt_host
+  port: 1883
+  username: !secret mqtt_user
+  password: !secret mqtt_password
+  client_id: habitatio-esp-${sensor_id}
+  topic_prefix: habitatio/${sensor_id}
+  discovery: false
+  discover_ip: false
+  clean_session: true
+  keepalive: 15s
+  reboot_timeout: 0s
+  idf_send_async: false
+  # Only valid radar data can set presence availability online.
+  birth_message: null
+  will_message:
+    topic: presence/${sensor_id}/availability
+    payload: offline
+    qos: 1
+    retain: true
+  shutdown_message:
+    topic: presence/${sensor_id}/availability
+    payload: offline
+    qos: 1
+    retain: true
+  log_topic:
+    topic: habitatio/${sensor_id}/log
+    level: WARN
+    qos: 0
+    retain: false
+  on_connect:
+    - lambda: habitatio_esp32::radar.disconnected();
+  on_disconnect:
+    - lambda: habitatio_esp32::radar.disconnected();
+
+uart:
+  id: radar_uart
+  tx_pin: GPIO4
+  rx_pin: GPIO5
+  baud_rate: 256000
+  data_bits: 8
+  parity: NONE
+  stop_bits: 1
+  rx_buffer_size: 512
+  debug:
+    direction: RX
+    dummy_receiver: false
+    after:
+      bytes: 64
+      timeout: 50ms
+      delimiter: [0xF8, 0xF7, 0xF6, 0xF5]
+    sequence:
+      - lambda: |-
+          habitatio_esp32::radar.feed(bytes.data(), bytes.size(), millis());
+
+# Native ESPHome component owns the UART (including radar commands). The
+# observer above sees every actual periodic report; it never consumes bytes.
+ld2410:
+  id: radar_module
+  uart_id: radar_uart
+
+binary_sensor:
+  - platform: ld2410
+    has_target:
+      name: Radar presence (diagnostic)
+      internal: true
+    has_moving_target:
+      name: Radar motion (diagnostic)
+      internal: true
+
+sensor:
+  - platform: wifi_signal
+    name: Wi-Fi RSSI
+    update_interval: 30s
+    state_topic: habitatio/${sensor_id}/rssi
+    retain: false
+  - platform: uptime
+    name: Uptime
+    update_interval: 30s
+    state_topic: habitatio/${sensor_id}/uptime
+    retain: false
+
+text_sensor:
+  - platform: ld2410
+    version:
+      name: Radar firmware
+    mac_address:
+      name: Radar Bluetooth MAC
+  - platform: version
+    name: ESPHome firmware
+
+interval:
+  - interval: 50ms
+    then:
+      - lambda: |-
+          // Independent of MQTT. A lost "leave configuration mode" command would
+          // otherwise leave the radar silent until its next power cycle.
+          if (habitatio_esp32::radar.restart_due(millis())) {
+            ESP_LOGW("habitatio", "No radar reports; restarting the radar module");
+            id(radar_module).restart_and_read_all_info();
+          }
+          auto send = [&](int channel, const char *payload, uint8_t qos, bool retain) {
+            const char *topic = channel == 0 ? "presence/${sensor_id}/state" :
+                                channel == 1 ? "presence/${sensor_id}/availability" :
+                                               "habitatio/${sensor_id}/health";
+            return id(broker).publish(topic, payload, strlen(payload), qos, retain);
+          };
+          habitatio_esp32::radar.poll(millis(), id(broker).is_connected(), send);

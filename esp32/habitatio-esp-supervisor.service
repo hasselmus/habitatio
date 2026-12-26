@@ -1,0 +1,17 @@
+[Unit]
+Description=Habitatio ESP32 radar MQTT health supervisor
+Wants=network-online.target
+After=network-online.target mosquitto.service
+
+[Service]
+Type=simple
+User=pi
+WorkingDirectory=/opt/habitatio-esphome/repo/esp32
+ExecStart=/opt/habitatio-esphome/venv/bin/python /opt/habitatio-esphome/repo/esp32/supervisor.py /opt/habitatio-esphome/repo/esp32/supervisor.toml
+Restart=always
+RestartSec=5
+NoNewPrivileges=yes
+PrivateTmp=yes
+
+[Install]
+WantedBy=multi-user.target

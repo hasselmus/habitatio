@@ -1,0 +1,408 @@
+# ESP32 radar sensor: step-by-step guide
+
+This guide builds one room sensor from an ESP32 board and an LD2410C radar.
+The sensor reports over Wi-Fi to the MQTT broker (Mosquitto) on your central
+Raspberry Pi, and Homebridge can show it in Apple Home.
+
+You flash and test the bare ESP32 first, and solder the radar on afterwards:
+
+1. [Check that you have everything](#1-check-that-you-have-everything)
+2. [Install the tools on the Pi](#2-install-the-tools-on-the-pi)
+3. [Enter your settings and build the firmware](#3-enter-your-settings-and-build-the-firmware)
+4. [Flash the bare ESP32](#4-flash-the-bare-esp32)
+5. [Test the bare ESP32](#5-test-the-bare-esp32)
+6. [Solder the radar](#6-solder-the-radar)
+7. [Test the radar](#7-test-the-radar)
+8. [Add the sensor to Apple Home](#8-add-the-sensor-to-apple-home)
+
+Run every command on the central Pi, for example over SSH. The sensor is called
+`radar1` throughout. That is only an example name, and you can
+[use another](#use-another-name-or-add-another-sensor).
+
+> **Already started with `kitchen.yaml`?** An earlier version of this guide used
+> the name `kitchen`. Your files still work. Keep them, and read `kitchen.yaml`
+> for `radar1.yaml`, `kitchen-esp` for `radar1` in MQTT topics, and
+> `habitatio-kitchen-esp` for `habitatio-radar1`.
+
+## 1. Check that you have everything
+
+- **Waveshare ESP32-S3-Zero, version N8R8** (8 MB flash, 8 MB PSRAM). The version
+  with 4 MB flash does not work with this firmware.
+- **HLK-LD2410C radar**, four short wires and a soldering iron.
+- **USB-C cable that carries data.** Many charging cables do not.
+- **USB charger**, 5 V and at least 1 A, to power the finished sensor.
+- **Central Raspberry Pi** with 64-bit Raspberry Pi OS and a working Mosquitto
+  broker. If you have no broker yet, do
+  [section 1 of the main README](../README.md#1-set-up-mqtt-on-the-pi-4b) first.
+- **Your MQTT username and password**, and the name and password of a
+  **2.4 GHz** Wi-Fi network. The ESP32 cannot use 5 GHz.
+
+Do not solder anything yet. If the radar is already soldered on, leave it on,
+check the joints for short circuits, and follow the same steps.
+
+## 2. Install the tools on the Pi
+
+ESPHome is the program that builds the firmware and installs it on the ESP32.
+These commands install it and download this repository to
+`/opt/habitatio-esphome`:
+
+```sh
+sudo apt install git python3-venv mosquitto-clients
+sudo install -d -o "$USER" -g "$(id -gn)" -m 0750 /opt/habitatio-esphome
+cd /opt/habitatio-esphome
+git clone -b esp32-s3-radar https://github.com/hasselmus/habitatio.git repo
+python3 -m venv venv
+venv/bin/pip install 'esphome==2026.12.1'
+```
+
+## 3. Enter your settings and build the firmware
+
+**Run these two lines now, and again whenever you open a new SSH session.** They
+take you to the right folder and make the `esphome` command available:
+
+```sh
+cd /opt/habitatio-esphome/repo/esp32
+export PATH=/opt/habitatio-esphome/venv/bin:$PATH
+```
+
+Make your own copies of the two settings files:
+
+```sh
+cp radar1.yaml.example radar1.yaml
+cp secrets.yaml.example secrets.yaml
+chmod 600 secrets.yaml
+```
+
+Print the Pi's IP address and a new random key. You need both in a moment:
+
+```sh
+hostname -I
+openssl rand -base64 32
+```
+
+Open the secrets file with `nano secrets.yaml` and replace the values between the
+quotation marks:
+
+| Setting | What to enter |
+| --- | --- |
+| `wifi_ssid` | Name of your 2.4 GHz Wi-Fi network |
+| `wifi_password` | Wi-Fi password |
+| `mqtt_host` | The Pi's IP address: the first one `hostname -I` printed |
+| `mqtt_user` | Your MQTT username |
+| `mqtt_password` | Your MQTT password |
+| `radar1_api_key` | The whole line `openssl` printed, including the final `=` |
+
+Save with Ctrl+O and Enter, then leave with Ctrl+X. In your router, reserve the
+Pi's IP address so that it does not change later.
+
+You do not need to edit `radar1.yaml`. Build the firmware:
+
+```sh
+esphome compile radar1.yaml
+```
+
+The first build downloads a lot and can take a long time on a Pi. Later builds
+are faster.
+
+**Continue when you see** `Successfully compiled program.`
+
+## 4. Flash the bare ESP32
+
+1. Hold down the **BOOT** button on the ESP32.
+2. While holding it, connect the board to a USB port on the Pi.
+3. Wait two seconds, then release BOOT. The board is now waiting for firmware.
+4. Find its port:
+
+   ```sh
+   ls /dev/ttyACM*
+   ```
+
+   This normally prints `/dev/ttyACM0`. If it prints an error or nothing, go to
+   [The Pi does not find the board](#the-pi-does-not-find-the-board).
+5. Install the firmware. If your port has another number, change it here:
+
+   ```sh
+   esphome run radar1.yaml --device /dev/ttyACM0 --no-logs
+   ```
+
+   **Continue when you see** `Successfully uploaded program.`
+6. **Unplug the board, then plug it in again without touching BOOT.** This starts
+   the new firmware. Always do this, because the board may otherwise keep
+   waiting for firmware.
+
+## 5. Test the bare ESP32
+
+Leave the board plugged into the Pi and listen for its messages:
+
+```sh
+read -rsp 'MQTT password: ' mqtt_password; echo
+mosquitto_sub -h localhost -u habitatio -P "$mqtt_password" -v \
+  -t 'presence/radar1/#' -t 'habitatio/radar1/#'
+```
+
+If your MQTT username is not `habitatio`, change it after `-u`. Within about
+30 seconds you should see lines like these:
+
+```text
+presence/radar1/availability offline
+habitatio/radar1/health {"radar_valid":false}
+habitatio/radar1/rssi -58
+```
+
+**The test has passed when the `health` line appears and repeats every
+15 seconds.** The firmware, Wi-Fi and MQTT all work. `false` and `offline` are
+correct here, because no radar is connected. Ignore any warning about a missing
+radar for the same reason.
+
+No `health` line after a minute? Go to
+[The bare board sends nothing](#the-bare-board-sends-nothing). Do not solder until
+this test passes.
+
+Press Ctrl+C to stop listening.
+
+## 6. Solder the radar
+
+**Unplug the ESP32 first.** Then connect four wires, going by the labels printed
+on the boards:
+
+| ESP32 | Radar |
+| --- | --- |
+| 5V | VCC |
+| GND | GND |
+| GP4 | RX |
+| GP5 | TX |
+
+- Leave the radar's OUT pin unconnected.
+- Never connect 5V to the ESP32's 3V3 pad or to a GP pad. That can destroy it.
+- Check for solder bridges between neighbouring pads before you apply power.
+
+You will not need to unsolder the radar later. Updates go over Wi-Fi, and GP4 and
+GP5 are not used for flashing.
+
+## 7. Test the radar
+
+1. Plug the ESP32 into the USB charger, or back into the Pi. Do not touch BOOT.
+2. Run the listening command from [step 5](#5-test-the-bare-esp32) again.
+3. Within about 15 seconds you should see:
+
+   ```text
+   presence/radar1/state {"occupied":true,"moving":true}
+   presence/radar1/availability online
+   habitatio/radar1/health {"radar_valid":true}
+   ```
+
+   **`"radar_valid":true` means the radar works.** If it stays `false`, go to
+   [The radar stays invalid](#the-radar-stays-invalid).
+4. Try it out:
+   - Walk around: `occupied` and `moving` are both `true`.
+   - Stand or sit still: `occupied` stays `true`, and `moving` becomes `false`.
+   - Leave the radar's view: after a delay, both become `false`.
+
+Then mount the sensor indoors in a non-metallic box, with the radar's antenna side
+facing the room. Keep metal and wires away from the front of the radar and from
+the ESP32's antenna.
+
+## 8. Add the sensor to Apple Home
+
+Follow [section 5 of the main README](../README.md#5-expose-sensors-to-homekit).
+In the example there, replace `presence/kitchen/` with `presence/radar1/` in both
+topics, and choose your own `name`.
+
+The sensor is now finished. The rest of this page is for when you need it.
+
+## If something goes wrong
+
+### The Pi does not find the board
+
+`ls /dev/ttyACM*` finds nothing when the Pi has not detected the ESP32 over USB.
+Try these in order, and repeat the BOOT procedure from step 4 each time:
+
+1. Check that the board is plugged into the Pi and that you run the command on
+   the Pi, not on your own computer.
+2. Try another USB cable, one you know carries data. This is the most common cause.
+3. Try another USB port, directly on the Pi and not through a hub.
+4. Run `lsusb` and look for `Espressif`:
+   - **Listed, but still no port:** run `sudo modprobe cdc_acm` and check again.
+   - **Not listed:** run `sudo dmesg | tail -n 20` just after plugging in the
+     board. No new lines points to the cable or the board. Lines with `error -71`
+     or `unable to enumerate` point to a bad cable or connection, or weak power.
+
+### Permission denied when flashing
+
+Run `sudo usermod -aG dialout "$USER"`, log out of the Pi, log in again and repeat
+step 4.
+
+### The bare board sends nothing
+
+1. If `mosquitto_sub` itself prints an error, the username or password you typed
+   is wrong, or Mosquitto is not running.
+2. Unplug the board and plug it in again **without** touching BOOT. Wait a minute.
+3. Look at the board's own log. Press Ctrl+C to leave it:
+
+   ```sh
+   esphome logs radar1.yaml --device /dev/ttyACM0
+   ```
+
+| The log shows | What to do |
+| --- | --- |
+| Repeated `wifi` lines, such as `No matching network found` or `Connecting to network failed` | Check `wifi_ssid` and `wifi_password`, and that the network is 2.4 GHz |
+| Repeated `mqtt` lines, such as `Disconnected` | Check `mqtt_host`, `mqtt_user` and `mqtt_password` |
+| `waiting for download` | The board is still waiting for firmware. Replug it without touching BOOT |
+| Nothing at all | Normal for a board that works, since it only logs while connecting or when something is wrong. If the `health` line is still missing, repeat step 4 |
+
+After changing `secrets.yaml`, repeat step 4 to install the new settings.
+
+### The radar stays invalid
+
+1. Unplug the power and check the wires. GP4 goes to the radar's **RX**, and GP5
+   to its **TX**. Swapping these two is the most common mistake.
+2. Check that VCC goes to 5V and not to 3V3, and look for weak joints.
+3. If you have ever changed the radar's baud rate, set it back to 256000 with the
+   HLKRadarTool phone app.
+
+## Update the firmware over Wi-Fi
+
+Run the two lines from the start of [step 3](#3-enter-your-settings-and-build-the-firmware),
+then:
+
+```sh
+git pull
+esphome run radar1.yaml --device habitatio-radar1.local --no-logs
+```
+
+If the Pi cannot find `habitatio-radar1.local`, use the sensor's IP address from
+your router instead. To see the log over Wi-Fi, run
+`esphome logs radar1.yaml --device habitatio-radar1.local`.
+
+## Use another name or add another sensor
+
+Every sensor needs its own name, settings file and key. For a sensor called `hall`:
+
+1. Copy the template: `cp radar1.yaml.example hall.yaml`
+2. In `hall.yaml`, change `habitatio-radar1` to `habitatio-hall`, `radar1` to
+   `hall`, and `radar1_api_key` to `hall_api_key`.
+3. Run `openssl rand -base64 32` and add the result to `secrets.yaml` on a new
+   line: `hall_api_key: "THE_NEW_KEY"`
+4. Follow the guide from `esphome compile`, using `hall` wherever it says `radar1`.
+
+If the main README's Raspberry Pi version of the sensor already uses a name, choose
+a different one here. Two sensors must never share a name.
+
+## Optional: log when a sensor stops working
+
+The supervisor is a small service on the Pi that writes to the system log when a
+sensor goes silent or its radar fails. It does not send notifications or change
+anything in Apple Home.
+
+Run the two lines from the start of step 3, then create its settings file:
+
+```sh
+cp supervisor.toml.example supervisor.toml
+chmod 600 supervisor.toml
+nano supervisor.toml
+```
+
+Enter your MQTT username and password. In `ids`, list your sensors, for example
+`["radar1", "hall"]`. If your login on the Pi is not `pi`, also change `User=pi` in
+`habitatio-esp-supervisor.service`. Then start it:
+
+```sh
+sudo install -m 0644 habitatio-esp-supervisor.service /etc/systemd/system/
+sudo systemctl daemon-reload
+sudo systemctl enable --now habitatio-esp-supervisor
+journalctl -u habitatio-esp-supervisor -f
+```
+
+After editing `supervisor.toml`, run
+`sudo systemctl restart habitatio-esp-supervisor`.
+
+## Technical reference
+
+You do not need this section to build or use a sensor.
+
+| Topic | Payload |
+| --- | --- |
+| presence/radar1/state | JSON booleans occupied and moving; QoS 1, not retained |
+| presence/radar1/availability | online or offline; QoS 1, retained |
+| habitatio/radar1/health | JSON boolean radar_valid, every 15 seconds and on change; QoS 0 |
+| habitatio/radar1/rssi | Wi-Fi signal strength in dBm, every 30 seconds |
+| habitatio/radar1/uptime | Seconds since start, every 30 seconds |
+| habitatio/radar1/log | Warnings and errors |
+
+A state report is sent on a change and at least every 15 seconds while the
+radar is valid, plus on reconnect. State is sent before online availability.
+A frame containing only a static target yields occupied=true, moving=false.
+Vacant is two false values. The controller does not fabricate vacancy.
+Radar freshness is checked independently of Wi-Fi or MQTT connectivity.
+After five seconds without a complete valid occupancy report it publishes
+offline (within the 50 ms examination interval under normal scheduling).
+If no well-formed report arrives for 60 seconds, the ESP restarts the radar
+module over UART and retries after 2, 4, 8 and then every 16 minutes until
+reports return. Each attempt is logged as a warning on the log topic. The ESP
+itself stays online, sensitivity settings are kept, and no occupancy is
+invented meanwhile. This recovers a radar left in configuration mode; it cannot
+fix wiring, a wrong baud rate or a radar that ignores commands. Tuning with
+HLKRadarTool may be interrupted if it stops reports for over a minute.
+On abrupt power/network loss Mosquitto publishes the retained MQTT last will
+after detecting connection loss; this is not instantaneous. MQTT keepalive
+is 15 seconds. The ESP reconnects automatically; an extended Wi-Fi outage
+can trigger a restart, but broker downtime alone does not.
+
+ESPHome owns the UART with its native LD2410 component. The tiny C++ observer
+in packages/radar_link.h checks the actual received report stream with the
+same framing/target rules as the Python Habitatio decoder. This is necessary
+because a change-filtered binary sensor, or even a deduplicated numeric
+reading, cannot prove that a motionless radar is still reporting. The passive
+observer never consumes bytes from the UART. ESP-IDF MQTT may retransmit
+unacknowledged QoS 1 publishes; clients must treat messages idempotently.
+No application-level backlog of readings is replayed.
+
+The radar UART runs at 256000 baud, 8N1. MQTT on port 1883 is unencrypted, so keep
+it and the sensor's ports 3232 (updates) and 6053 (logs) on your local network.
+Shared firmware settings are in packages/radar.yaml.
+
+### Bench tests for firmware changes
+
+These go further than step 7. Test 2 needs a removable radar connector, so skip it
+on a soldered sensor.
+
+1. Walk, stand still, leave, and wait for the radar's normal vacancy delay:
+   check both flags and the 15 s heartbeat while unchanged.
+2. With the node healthy, disconnect the radar TX line (do this with power
+   removed if not using a safe removable signal connector). Test with a
+   switch or removable UART connection while running if available. Confirm
+   offline within about 5 s of stopping the frames, and health radar_valid=false.
+   Reconnect and verify a valid live reading arrives before online. Leave it
+   disconnected for over a minute once and check for the restart warning on
+   the log topic. Power-cycle the node about ten times: it must come online
+   every time.
+3. Switch off the whole ESP; look for last will offline and eventual missing
+   node heartbeat. Restore power and verify clean recovery.
+4. Temporarily interrupt Wi-Fi or broker access for the node; check
+   recovery and absence of dangerous stale vacancy on reconnection. Do not
+   stop the production broker merely to test one node.
+5. Perform an authenticated OTA update and check that availability and
+   readings recover after the restart.
+
+### Software checks
+
+```sh
+g++ -std=c++17 -Wall -Wextra -Werror -pedantic tests/radar_link.cpp -o /tmp/radar_link_test
+/tmp/radar_link_test
+python3 -m unittest discover -s tests -v
+esphome config radar1.yaml
+esphome compile radar1.yaml
+```
+
+The unit tests exercise frame validation, fragmented/combined UART reads,
+unchanged reports, state changes, timeout, silent-radar restart timing, malformed/calibration frames,
+reconnection and send failure; supervisor tests cover retained messages,
+freshness, invalid radar and missing node signals. Actual hardware, RF range,
+and the HomeKit end-to-end commissioning checks must still be verified.
+
+Reference build: ESPHome 2026.12.1 / ESP-IDF 6.1.1, ESP32-S3 8 MB flash,
+octal PSRAM; configuration validation and cross-compilation passed.
+Compiled application occupies approximately 0.90 MB of a 3.93 MB app
+partition; static RAM utilisation reported by the build was 110958 of
+341760 bytes (32.5%). These figures do not include dynamic runtime memory
+or establish behaviour on physical hardware.

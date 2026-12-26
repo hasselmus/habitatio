@@ -1,0 +1,8 @@
+# ESP32 nodes only; use the actual sensor_id values, not the hostnames.
+ids = ["radar1"]
+
+[mqtt]
+host = "localhost"
+port = 1883
+username = "habitatio"
+password = "REPLACE_ME"

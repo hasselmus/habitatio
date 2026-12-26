@@ -242,6 +242,10 @@ unset mqtt_password
 
 In **Homebridge → Config**, add the object from [homebridge-tigger.json](examples/homebridge-tigger.json) inside the top-level `accessories` array. Use a comma to separate it from the previous object if there is one. Replace `replace-me` with the same MQTT password, then save and restart Homebridge. The lux topic already holds a number, which MQTTThing passes directly to HomeKit without an `apply` line. Look for **Tigger light level** in Apple Home.
 
+## ESP32-S3 UART nodes
+
+For small dedicated radar nodes without a full Linux installation, see the [ESPHome firmware and central Raspberry Pi supervision guide](esp32/README.md). These nodes use the existing MQTT presence protocol and coexist with Raspberry Pi nodes.
+
 ## Development
 
 ```sh
