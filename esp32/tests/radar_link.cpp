@@ -141,6 +141,35 @@ int main() {
   const size_t sent = details.size();
   detail.poll(9100, true, send);  // Radar silent: no stale details.
   assert(details.size() == sent);
+  // Movement stays true for 2 s after the last moving report; vacancy is immediate.
+  RadarLink hold;
+  const std::string moving = "{\"occupied\":true,\"moving\":true}";
+  const std::string still = "{\"occupied\":true,\"moving\":false}";
+  auto hold_feed = [&](uint32_t t, uint8_t status) {
+    auto f = frame(status);
+    hold.feed(f.data(), f.size(), t);
+    messages.clear();
+    hold.poll(t, true, send);
+  };
+  const uint32_t start = 0xfffffc00u;  // Crosses the millis rollover.
+  hold_feed(start, 1);
+  assert(messages[1].payload == moving);
+  for (uint32_t t = 100; t <= 1500; t += 100) {  // Toggling reports: no messages.
+    hold_feed(start + t, t % 200 ? 2 : 3);
+    assert(messages.empty());
+  }
+  hold_feed(start + 3399, 2);  // Last movement was at 1400.
+  assert(messages.empty());
+  assert(hold.light(start + 3399, true, false, true) == RadarLink::Light::MOVING);
+  hold_feed(start + 3400, 2);
+  assert(messages.size() == 1 && messages[0].payload == still);
+  assert(hold.light(start + 3400, true, false, true) == RadarLink::Light::STILL);
+  hold_feed(start + 3500, 3);
+  assert(messages.size() == 1 && messages[0].payload == moving);
+  hold_feed(start + 3600, 0);
+  assert(messages.size() == 1 && messages[0].payload == "{\"occupied\":false,\"moving\":false}");
+  hold_feed(start + 3700, 2);  // The hold does not survive vacancy.
+  assert(messages.size() == 1 && messages[0].payload == still);
   // Status LED: off, calibrating, faults, then readings.
   using Light = RadarLink::Light;
   RadarLink led;

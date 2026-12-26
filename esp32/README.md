@@ -198,7 +198,8 @@ GP5 are not used for flashing.
    Both are explained in [Tune the radar](#tune-the-radar).
 4. Try it out:
    - Walk around: `occupied` and `moving` are both `true`.
-   - Stand or sit still: `occupied` stays `true`, and `moving` becomes `false`.
+   - Stand or sit still: `occupied` stays `true`, and `moving` becomes `false` after
+     about 2 seconds.
    - Leave the radar's view: after a delay, both become `false`.
 
 Then mount the sensor indoors in a non-metallic box, with the radar's antenna side
@@ -450,7 +451,11 @@ You do not need this section to build or use a sensor.
 
 A state report is sent on a change and at least every 15 seconds while the
 radar is valid, plus on reconnect. State is sent before online availability.
-A frame containing only a static target yields occupied=true, moving=false.
+A frame containing only a static target yields occupied=true, moving=false,
+except that moving stays true for 2 seconds after the last moving target. This
+stops it from toggling when a signal hovers around the radar's threshold. The LED
+follows the same rule. Vacancy is never delayed, and habitatio/radar1/radar shows
+the radar's own unfiltered flags.
 Vacant is two false values. The controller does not fabricate vacancy.
 Radar freshness is checked independently of Wi-Fi or MQTT connectivity.
 After five seconds without a complete valid occupancy report it publishes

@@ -16,6 +16,7 @@ class RadarLink {
   static constexpr uint32_t heartbeat_ms = 15000;
   static constexpr uint32_t radar_timeout_ms = 5000;
   static constexpr uint32_t detail_ms = 1000;
+  static constexpr uint32_t moving_hold_ms = 2000;
   static constexpr uint32_t restart_first_ms = 60000;
   static constexpr uint32_t restart_max_ms = 960000;
 
@@ -75,13 +76,14 @@ class RadarLink {
         sent_state_ = false;
       }
     } else {
-      const bool changed = !sent_state_ || target_ != sent_target_;
+      const uint8_t target = held_target(now);
+      const bool changed = !sent_state_ || target != sent_target_;
       if (changed || !online_ || uint32_t(now - last_state_) >= heartbeat_ms) {
-        const char *body = target_ == 0 ? "{\"occupied\":false,\"moving\":false}" :
-            (target_ & 1) ? "{\"occupied\":true,\"moving\":true}" :
+        const char *body = target == 0 ? "{\"occupied\":false,\"moving\":false}" :
+            (target & 1) ? "{\"occupied\":true,\"moving\":true}" :
             "{\"occupied\":true,\"moving\":false}";
         if (send(0, body, 1, false)) {
-          sent_target_ = target_;
+          sent_target_ = target;
           sent_state_ = true;
           last_state_ = now;
           if (!online_) online_ = send(1, "online", 1, true);
@@ -115,8 +117,9 @@ class RadarLink {
     if (calibrating) return Light::CALIBRATING;
     if (!fresh(now)) return Light::NO_RADAR;
     if (!connected) return Light::NO_MQTT;
-    if (target_ == 0) return Light::VACANT;
-    return (target_ & 1) ? Light::MOVING : Light::STILL;
+    const uint8_t target = held_target(now);
+    if (target == 0) return Light::VACANT;
+    return (target & 1) ? Light::MOVING : Light::STILL;
   }
 
  private:
@@ -129,6 +132,8 @@ class RadarLink {
   std::array<uint8_t, 30> report_{};
   bool detailed_ = false, detail_sent_ = false;
   uint32_t last_detail_ = 0;
+  bool moving_ = false;
+  uint32_t last_moving_ = 0;
   size_t used_ = 0;
   bool valid_ = false, announced_ = false, online_ = false;
   bool sent_state_ = false, health_sent_ = false, health_valid_ = false;
@@ -137,6 +142,12 @@ class RadarLink {
   bool watching_ = false;
   uint32_t quiet_since_ = 0, restart_wait_ = restart_first_ms;
 
+  // Keeps movement true for a moment, so a signal near the radar's threshold does
+  // not toggle it. A vacant report is never held back. Latched like fresh().
+  uint8_t held_target(uint32_t now) {
+    if (target_ == 0 || uint32_t(now - last_moving_) >= moving_hold_ms) moving_ = false;
+    return moving_ ? 1 : target_;  // 1 also stands for moving and still together.
+  }
   unsigned word(size_t at) const { return report_[at] | (unsigned(report_[at + 1]) << 8); }
   void format_detail(char (&out)[detail_size_]) const {
     int n = std::snprintf(out, sizeof(out),
@@ -188,6 +199,10 @@ class RadarLink {
         // Other status codes include calibration. They give no occupancy reading.
         if (buffer_[8] <= 3) {
           target_ = buffer_[8];
+          if (target_ & 1) {
+            moving_ = true;
+            last_moving_ = now;
+          }
           detailed_ = engineering && length >= 35;
           std::memcpy(report_.data(), buffer_.data() + 8, detailed_ ? 30 : 9);
           last_frame_ = now;
