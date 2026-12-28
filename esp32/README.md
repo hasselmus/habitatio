@@ -26,8 +26,9 @@ Run every command on the central Pi, for example over SSH. The sensor is called
 
 ## 1. Check that you have everything
 
-- **Waveshare ESP32-S3-Zero, version N8R8** (8 MB flash, 8 MB PSRAM). The version
-  with 4 MB flash does not work with this firmware.
+- **Waveshare ESP32-S3-Zero.** Both versions work: the plain one (4 MB flash, 2 MB
+  PSRAM) and N8R8 (8 MB flash, 8 MB PSRAM). Know which one you have, because
+  step 3 asks for it.
 - **HLK-LD2410C radar**, four short wires and a soldering iron.
 - **USB-C cable that carries data.** Many charging cables do not.
 - **USB charger**, 5 V and at least 1 A, to power the finished sensor.
@@ -95,7 +96,18 @@ quotation marks:
 Save with Ctrl+O and Enter, then leave with Ctrl+X. In your router, reserve the
 Pi's IP address so that it does not change later.
 
-You do not need to edit `radar1.yaml`. Build the firmware:
+Now set your board version. `radar1.yaml` is ready for the plain ESP32-S3-Zero, so
+change nothing if you have that one. For the N8R8 version, open it with
+`nano radar1.yaml` and change these two lines:
+
+| Board | `flash_size` | `psram_mode` |
+| --- | --- | --- |
+| ESP32-S3-Zero (4 MB flash, 2 MB PSRAM) | `4MB` | `quad` |
+| ESP32-S3-Zero N8R8 (8 MB flash, 8 MB PSRAM) | `8MB` | `octal` |
+
+Not sure which one you have? [Ask the board](#find-out-which-board-you-have).
+
+Build the firmware:
 
 ```sh
 esphome compile radar1.yaml
@@ -330,6 +342,18 @@ radar restarts after a change to the first three.
 
 ## If something goes wrong
 
+### Find out which board you have
+
+Put the board in BOOT mode as in [step 4](#4-flash-the-bare-esp32), then run:
+
+```sh
+esptool --port /dev/ttyACM0 flash-id
+```
+
+Look for the detected flash size, `4MB` or `8MB`. A board flashed with the wrong
+setting may restart endlessly. Correct the two lines in its settings file and
+repeat step 4 over USB.
+
 ### The Pi does not find the board
 
 `ls /dev/ttyACM*` finds nothing when the Pi has not detected the ESP32 over USB.
@@ -392,13 +416,18 @@ If the Pi cannot find `habitatio-radar1.local`, use the sensor's IP address from
 your router instead. To see the log over Wi-Fi, run
 `esphome logs radar1.yaml --device habitatio-radar1.local`.
 
+Sensors installed before the board setting existed are N8R8 and need no change:
+settings files without `flash_size` and `psram_mode` still build for N8R8. Change
+the board setting of an installed sensor only over USB, never over Wi-Fi.
+
 ## Use another name or add another sensor
 
 Every sensor needs its own name, settings file and key. For a sensor called `hall`:
 
 1. Copy the template: `cp radar1.yaml.example hall.yaml`
 2. In `hall.yaml`, change `habitatio-radar1` to `habitatio-hall`, `radar1` to
-   `hall`, and `radar1_api_key` to `hall_api_key`.
+   `hall`, and `radar1_api_key` to `hall_api_key`. Set `flash_size` and
+   `psram_mode` for this board, as in step 3.
 3. Run `openssl rand -base64 32` and add the result to `secrets.yaml` on a new
    line: `hall_api_key: "THE_NEW_KEY"`
 4. Follow the guide from `esphome compile`, using `hall` wherever it says `radar1`.
@@ -523,6 +552,9 @@ unchanged reports, state changes, timeout, silent-radar restart timing, malforme
 reconnection, send failure, radar details and LED states; supervisor tests cover retained messages,
 freshness, invalid radar and missing node signals. Actual hardware, RF range,
 and the HomeKit end-to-end commissioning checks must still be verified.
+
+The plain board with 4 MB flash has a smaller app partition, 1.84 MB, still
+well above the size below. It has not yet been built or tested.
 
 Reference build (before radar details, calibration and the LED were added):
 ESPHome 2026.12.1 / ESP-IDF 6.1.1, ESP32-S3 8 MB flash, octal PSRAM; configuration validation and cross-compilation passed.

@@ -1,4 +1,9 @@
 # Included by a per-room YAML at the parent directory.
+# Board defaults: ESP32-S3-Zero N8R8. The per-room YAML overrides them.
+substitutions:
+  flash_size: 8MB
+  psram_mode: octal
+
 esphome:
   name: ${node_name}
   friendly_name: Habitatio ${sensor_id}
@@ -8,12 +13,12 @@ esphome:
 
 esp32:
   variant: esp32s3
-  flash_size: 8MB
+  flash_size: ${flash_size}
   framework:
     type: esp-idf
 
 psram:
-  mode: octal
+  mode: ${psram_mode}
   speed: 80MHz
 
 wifi:
