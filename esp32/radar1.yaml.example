@@ -3,6 +3,10 @@
 substitutions:
   node_name: habitatio-radar1
   sensor_id: radar1
+  # Board: 4MB and quad for the plain ESP32-S3-Zero (4 MB flash, 2 MB PSRAM),
+  # 8MB and octal for the N8R8 version. Without these lines, N8R8 is assumed.
+  flash_size: 4MB
+  psram_mode: quad
 
 packages:
   radar: !include packages/radar.yaml
