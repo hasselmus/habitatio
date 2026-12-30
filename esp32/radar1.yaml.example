@@ -10,6 +10,8 @@ substitutions:
 
 packages:
   radar: !include packages/radar.yaml
+  # Remove the # below if a VEML7700 light sensor is also connected.
+  # lux: !include packages/lux.yaml
 
 api:
   encryption:

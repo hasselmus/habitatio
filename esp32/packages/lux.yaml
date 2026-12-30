@@ -1,0 +1,47 @@
+# VEML7700 light sensor on I2C. Works beside radar.yaml, or with base.yaml alone.
+substitutions:
+  # Name in the light/<lux_id>/... topics. Override it to keep existing topics.
+  lux_id: ${sensor_id}
+
+esphome:
+  includes:
+    - packages/lux_link.h
+
+mqtt:
+  on_connect:
+    - lambda: habitatio_esp32::lux.disconnected();
+  on_disconnect:
+    - lambda: habitatio_esp32::lux.disconnected();
+
+# GPIO1 and GPIO2 are ordinary pins on both board versions, next to 3V3.
+i2c:
+  id: lux_i2c
+  sda: GPIO1
+  scl: GPIO2
+  frequency: 100kHz
+  scan: false
+
+sensor:
+  - platform: veml7700
+    i2c_id: lux_i2c
+    # Gain and exposure adapt to the light. In darkness one reading takes about
+    # 7 s, so every other update is then skipped.
+    update_interval: 5s
+    auto_mode: true
+    # lux_link.h does the conversion, to match the Raspberry Pi version.
+    lux_compensation: false
+    ambient_light:
+      name: Light level (internal)
+      internal: true
+      on_value:
+        - lambda: habitatio_esp32::lux.feed(x, millis());
+
+interval:
+  - interval: 250ms
+    then:
+      - lambda: |-
+          auto send = [&](int channel, const char *payload, uint8_t qos, bool retain) {
+            const char *topic = channel == 0 ? "light/${lux_id}/lux" : "light/${lux_id}/availability";
+            return id(broker).publish(topic, payload, strlen(payload), qos, retain);
+          };
+          habitatio_esp32::lux.poll(millis(), id(broker).is_connected(), send);

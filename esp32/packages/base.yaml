@@ -1,0 +1,87 @@
+# Shared by every node: board, Wi-Fi, MQTT connection and diagnostics.
+# radar.yaml includes this file. A sensor with only a light sensor includes it directly.
+# Board defaults: ESP32-S3-Zero N8R8. The per-room YAML overrides them.
+substitutions:
+  flash_size: 8MB
+  psram_mode: octal
+  # The broker sets this topic to offline if the node disappears. MQTT allows
+  # one such topic per connection. radar.yaml replaces it with the presence topic.
+  availability_topic: light/${lux_id}/availability
+
+esphome:
+  name: ${node_name}
+  friendly_name: Habitatio ${sensor_id}
+  min_version: 2026.12.1
+
+esp32:
+  variant: esp32s3
+  flash_size: ${flash_size}
+  framework:
+    type: esp-idf
+
+psram:
+  mode: ${psram_mode}
+  speed: 80MHz
+
+wifi:
+  ssid: !secret wifi_ssid
+  password: !secret wifi_password
+  reboot_timeout: 15min
+  power_save_mode: none
+
+logger:
+  level: INFO
+  hardware_uart: USB_SERIAL_JTAG
+  baud_rate: 115200
+
+api:
+  # Used for encrypted ESPHome management/logs, not for Home Assistant.
+  reboot_timeout: 0s
+
+mqtt:
+  id: broker
+  broker: !secret mqtt_host
+  port: 1883
+  username: !secret mqtt_user
+  password: !secret mqtt_password
+  client_id: habitatio-esp-${sensor_id}
+  topic_prefix: habitatio/${sensor_id}
+  discovery: false
+  discover_ip: false
+  clean_session: true
+  keepalive: 15s
+  reboot_timeout: 0s
+  idf_send_async: false
+  # Only valid sensor data can set availability online.
+  birth_message: null
+  will_message:
+    topic: ${availability_topic}
+    payload: offline
+    qos: 1
+    retain: true
+  shutdown_message:
+    topic: ${availability_topic}
+    payload: offline
+    qos: 1
+    retain: true
+  log_topic:
+    topic: habitatio/${sensor_id}/log
+    level: WARN
+    qos: 0
+    retain: false
+
+sensor:
+  - platform: wifi_signal
+    name: Wi-Fi RSSI
+    update_interval: 30s
+    state_topic: habitatio/${sensor_id}/rssi
+    retain: false
+  - platform: uptime
+    name: Uptime
+    update_interval: 30s
+    state_topic: habitatio/${sensor_id}/uptime
+    retain: false
+
+text_sensor:
+  - platform: version
+    name: ESPHome firmware

@@ -196,6 +196,8 @@ For the kitchen, keep PIR as the switch-on trigger. Commission radar vacancy sep
 
 ## Add a VEML7700 light sensor
 
+This section connects the sensor to a Raspberry Pi. It can also be [connected to an ESP32](esp32/README.md#add-a-light-sensor), with or without a radar.
+
 The light sensor can use the same Mosquitto broker and MQTTThing plugin as the radar. The example runs on `tigger.local`, with Mosquitto and Homebridge on `pi.local`. It works with a Pi Zero W running 32-bit Raspberry Pi OS Trixie Lite.
 
 ### On Tigger
@@ -244,7 +246,7 @@ In **Homebridge → Config**, add the object from [homebridge-tigger.json](examp
 
 ## ESP32-S3 UART nodes
 
-For small dedicated radar nodes without a full Linux installation, see the [ESPHome firmware and central Raspberry Pi supervision guide](esp32/README.md). These nodes use the existing MQTT presence protocol and coexist with Raspberry Pi nodes.
+For small dedicated radar and light sensor nodes without a full Linux installation, see the [ESPHome firmware and central Raspberry Pi supervision guide](esp32/README.md). These nodes use the existing MQTT topics and coexist with Raspberry Pi nodes.
 
 ## Development
 
