@@ -660,12 +660,14 @@ freshness, invalid radar and missing node signals. The light tests cover convers
 heartbeat, timeout and reconnection. Actual hardware, RF range,
 and the HomeKit end-to-end commissioning checks must still be verified.
 
-The plain board with 4 MB flash has a smaller app partition, 1.84 MB, still
-well above the size below. It has not yet been built or tested.
+Reference builds with ESPHome 2026.12.1 / ESP-IDF 6.1.1, all successful:
 
-Reference build (before radar details, calibration and the LED were added):
-ESPHome 2026.12.1 / ESP-IDF 6.1.1, ESP32-S3 8 MB flash, octal PSRAM; configuration validation and cross-compilation passed.
-Compiled application occupies approximately 0.90 MB of a 3.93 MB app
-partition; static RAM utilisation reported by the build was 110958 of
-341760 bytes (32.5%). These figures do not include dynamic runtime memory
-or establish behaviour on physical hardware.
+| Sensors | Board | App size | App partition | Static RAM |
+| --- | --- | --- | --- | --- |
+| Radar | 4 MB, quad | 0.95 MB | 1.84 MB | 33.9% |
+| Light | 4 MB, quad | 0.89 MB | 1.84 MB | 31.8% |
+| Radar and light | 4 MB, quad | 0.97 MB | 1.84 MB | 34.2% |
+| Radar and light | N8R8 | 0.97 MB | 3.93 MB | 34.8% |
+
+These figures do not include dynamic runtime memory or establish behaviour on
+physical hardware. The 4 MB board and the light sensor are not yet tested there.
