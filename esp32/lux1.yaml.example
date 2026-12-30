@@ -1,0 +1,21 @@
+# A sensor with only a VEML7700 light sensor, no radar. "lux1" is an example name.
+# Every sensor needs its own node_name, sensor_id and key.
+substitutions:
+  node_name: habitatio-lux1
+  sensor_id: lux1
+  # Board: 4MB and quad for the plain ESP32-S3-Zero (4 MB flash, 2 MB PSRAM),
+  # 8MB and octal for the N8R8 version.
+  flash_size: 4MB
+  psram_mode: quad
+
+packages:
+  base: !include packages/base.yaml
+  lux: !include packages/lux.yaml
+
+api:
+  encryption:
+    key: !secret lux1_api_key
+
+ota:
+  - platform: esphome
+    encryption:

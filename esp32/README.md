@@ -226,6 +226,101 @@ topics, and choose your own `name`.
 
 The sensor is now finished. The rest of this page is for when you need it.
 
+## Add a light sensor
+
+A VEML7700 light sensor can share the ESP32 with the radar, or have an ESP32 of
+its own. It publishes the same topics and values as the Raspberry Pi version in
+the main README: lux to `light/<name>/lux`, and `online` or `offline` to
+`light/<name>/availability`.
+
+### Wire the light sensor
+
+**Unplug the ESP32 first.** Go by the labels printed on the boards:
+
+| ESP32 | VEML7700 board |
+| --- | --- |
+| 3V3 | VIN (or VCC) |
+| GND | GND |
+| GP1 | SDA |
+| GP2 | SCL |
+
+- These pins are free with or without the radar, on both ESP32 versions.
+- Use 3V3, **not 5V**. On some sensor boards, 5 V power also puts 5 V on SDA and
+  SCL, which can damage the ESP32.
+- With a radar, its GND wire and the light sensor's GND wire share the ESP32's GND
+  pad. The radar's other three wires stay as they are.
+- Leave any other pins, such as `3Vo` or `INT`, unconnected.
+- Keep the wires short, preferably under 30 cm.
+
+Let the sensor see the room's light through a hole or clear window in the box,
+and shield it from the ESP32's own LED. Next to a radar the LED is lit by default.
+[Switch it off](#what-the-led-means) if it affects the readings.
+
+### Radar and light sensor on one ESP32
+
+1. In the sensor's settings file, such as `radar1.yaml`, have both lines under
+   `packages`. In a new file, just remove the `#` before `lux`:
+
+   ```yaml
+   packages:
+     radar: !include packages/radar.yaml
+     lux: !include packages/lux.yaml
+   ```
+
+2. Install it: over USB for a new sensor
+   ([step 4](#4-flash-the-bare-esp32)), or
+   [over Wi-Fi](#update-the-firmware-over-wi-fi) for one already in use.
+3. Unplug the ESP32, connect the light sensor and plug it in again.
+
+The light topics use the sensor's name, for example `light/radar1/lux`.
+
+### Light sensor only
+
+Follow steps 2 to 5 of the guide with `lux1` wherever it says `radar1`, and
+start from the other template: `cp lux1.yaml.example lux1.yaml`. Add its key to
+`secrets.yaml` as `lux1_api_key`.
+
+The test in step 5 differs, because there is no `health` line and the LED stays
+off. Listen with `-t 'light/lux1/#' -t 'habitatio/lux1/#'` instead. The bare board
+passes when `light/lux1/availability offline` appears and `habitatio/lux1/rssi`
+repeats every 30 seconds. Then wire the light sensor.
+
+### Test the light sensor
+
+Run this on the central Pi, with your own name for `radar1`:
+
+```sh
+read -rsp 'MQTT password: ' mqtt_password; echo
+mosquitto_sub -h localhost -u habitatio -P "$mqtt_password" -v -t 'light/radar1/#'
+```
+
+You should see a number and `online`. Cover the sensor and the number should drop
+within about 15 seconds. In good light a reading comes every 5 seconds, in darkness
+about every 10, because the sensor then measures for longer.
+
+If it stays `offline`, unplug the ESP32 and check that SDA and SCL are not swapped.
+The ESP32 looks for the sensor only when it starts, so always replug it after
+changing the wiring.
+
+### Show it in Apple Home
+
+Use [homebridge-tigger.json](../examples/homebridge-tigger.json) as in the main
+README, and replace `light/tigger/` with `light/radar1/` in both topics.
+
+**Moving a light sensor from a Raspberry Pi?** You can keep its topics, so that
+Homebridge needs no change. For one called `tigger`:
+
+1. On that Raspberry Pi, run `sudo systemctl disable --now habitatio@tigger`. Two
+   devices must not publish the same topics.
+2. Add `lux_id: tigger` below `sensor_id` in the ESP32's settings file, with the
+   same indentation, and install it.
+
+**With both sensors on one ESP32**, a sudden power or Wi-Fi loss marks only the
+presence sensor as offline. The light sensor then keeps its last value and `online`
+until the ESP32 is back, because MQTT lets a device leave only one such message. A
+light-only ESP32 does not have this limitation, and a faulty light sensor is
+reported as `offline` in both cases.
+
 ## What the LED means
 
 | Colour | Meaning |
@@ -438,7 +533,8 @@ a different one here. Two sensors must never share a name.
 ## Optional: log when a sensor stops working
 
 The supervisor is a small service on the Pi that writes to the system log when a
-sensor goes silent or its radar fails. It does not send notifications or change
+sensor goes silent or its radar fails. It covers sensors with a radar, not light-only
+ones. It does not send notifications or change
 anything in Apple Home.
 
 Run the two lines from the start of step 3, then create its settings file:
@@ -476,6 +572,8 @@ You do not need this section to build or use a sensor.
 | habitatio/radar1/uptime | Seconds since start, every 30 seconds |
 | habitatio/radar1/log | Warnings and errors |
 | habitatio/radar1/radar | JSON snapshot of the newest radar report, at most once per second while valid; QoS 0, not retained |
+| light/radar1/lux | With a light sensor: lux as a plain number, on change and at least every 15 seconds; QoS 1, not retained |
+| light/radar1/availability | With a light sensor: online or offline; QoS 1, retained. Offline after 30 seconds without a reading |
 | habitatio/radar1/number, switch, button, sensor, binary_sensor | ESPHome entities for tuning; state retained, commands on .../command |
 
 A state report is sent on a change and at least every 15 seconds while the
@@ -512,7 +610,13 @@ No application-level backlog of readings is replayed.
 
 The radar UART runs at 256000 baud, 8N1. MQTT on port 1883 is unencrypted, so keep
 it and the sensor's ports 3232 (updates) and 6053 (logs) on your local network.
-Shared firmware settings are in packages/radar.yaml.
+Shared firmware settings are in packages/: base.yaml (board, Wi-Fi, MQTT),
+radar.yaml (radar and LED, includes base.yaml) and lux.yaml (light sensor).
+
+The VEML7700 is on I2C at address 0x10 and 100 kHz, with SDA on GPIO1 and SCL on
+GPIO2. ESPHome's native component reads it and adapts gain and exposure to the
+light. packages/lux_link.h converts the result with the same factor (0.0042 lx per
+count at the highest sensitivity) and high-light correction as habitatio/light.py.
 
 ### Bench tests for firmware changes
 
@@ -542,6 +646,8 @@ on a soldered sensor.
 ```sh
 g++ -std=c++17 -Wall -Wextra -Werror -pedantic tests/radar_link.cpp -o /tmp/radar_link_test
 /tmp/radar_link_test
+g++ -std=c++17 -Wall -Wextra -Werror -pedantic tests/lux_link.cpp -o /tmp/lux_link_test
+/tmp/lux_link_test
 python3 -m unittest discover -s tests -v
 esphome config radar1.yaml
 esphome compile radar1.yaml
@@ -550,15 +656,18 @@ esphome compile radar1.yaml
 The unit tests exercise frame validation, fragmented/combined UART reads,
 unchanged reports, state changes, timeout, silent-radar restart timing, malformed/calibration frames,
 reconnection, send failure, radar details and LED states; supervisor tests cover retained messages,
-freshness, invalid radar and missing node signals. Actual hardware, RF range,
+freshness, invalid radar and missing node signals. The light tests cover conversion,
+heartbeat, timeout and reconnection. Actual hardware, RF range,
 and the HomeKit end-to-end commissioning checks must still be verified.
 
-The plain board with 4 MB flash has a smaller app partition, 1.84 MB, still
-well above the size below. It has not yet been built or tested.
+Reference builds with ESPHome 2026.12.1 / ESP-IDF 6.1.1, all successful:
 
-Reference build (before radar details, calibration and the LED were added):
-ESPHome 2026.12.1 / ESP-IDF 6.1.1, ESP32-S3 8 MB flash, octal PSRAM; configuration validation and cross-compilation passed.
-Compiled application occupies approximately 0.90 MB of a 3.93 MB app
-partition; static RAM utilisation reported by the build was 110958 of
-341760 bytes (32.5%). These figures do not include dynamic runtime memory
-or establish behaviour on physical hardware.
+| Sensors | Board | App size | App partition | Static RAM |
+| --- | --- | --- | --- | --- |
+| Radar | 4 MB, quad | 0.95 MB | 1.84 MB | 33.9% |
+| Light | 4 MB, quad | 0.89 MB | 1.84 MB | 31.8% |
+| Radar and light | 4 MB, quad | 0.97 MB | 1.84 MB | 34.2% |
+| Radar and light | N8R8 | 0.97 MB | 3.93 MB | 34.8% |
+
+These figures do not include dynamic runtime memory or establish behaviour on
+physical hardware. The 4 MB board and the light sensor are not yet tested there.
