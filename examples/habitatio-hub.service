@@ -1,0 +1,23 @@
+[Unit]
+Description=Habitatio hub (logging, timeline and tuning)
+Wants=network-online.target time-sync.target
+After=network-online.target time-sync.target mosquitto.service
+
+[Service]
+Type=simple
+User=habitatio
+Group=habitatio
+StateDirectory=habitatio-hub
+StateDirectoryMode=0750
+ExecStart=/opt/habitatio/bin/habitatio-hub --config /etc/habitatio/hub.toml
+Restart=on-failure
+RestartSec=5s
+RestartPreventExitStatus=2
+TimeoutStopSec=15s
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+
+[Install]
+WantedBy=multi-user.target

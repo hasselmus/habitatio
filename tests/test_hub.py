@@ -1,0 +1,181 @@
+import json
+import tempfile
+import unittest
+from pathlib import Path
+
+from habitatio.hub.__main__ import load_config
+from habitatio.hub.store import MOVING, STILL, VACANT, Store, timeline, totals
+from habitatio.hub.tuning import suggest
+
+
+def settings(**changes):
+    values = {"vacancy_delay": "5", "max_still_gate": "8", "max_move_gate": "8"}
+    for gate in range(9):
+        values[f"gate_{gate}_move_threshold"] = "50"
+        values[f"gate_{gate}_still_threshold"] = "40"
+    return values | changes
+
+
+def rows(gate_4, moving=0):
+    """One reading per second, with the given still signals in gate 4."""
+    return [
+        (float(t), bytes([moving] * 9), bytes([0, 0, 5, 5, signal, 5, 5, 5, 5]))
+        for t, signal in enumerate(gate_4)
+    ]
+
+
+class StoreTests(unittest.TestCase):
+    def setUp(self):
+        self.directory = tempfile.TemporaryDirectory()
+        self.addCleanup(self.directory.cleanup)
+        self.path = Path(self.directory.name) / "hub.db"
+        self.store = Store(self.path)
+        self.addCleanup(lambda: self.store.close())
+
+    def state(self, now, occupied, moving, retained=False, name="radar1"):
+        body = json.dumps({"occupied": occupied, "moving": moving}).encode()
+        self.store.observe(f"presence/{name}/state", body, retained, now)
+
+    def availability(self, now, value, name="radar1"):
+        self.store.observe(f"presence/{name}/availability", value, True, now)
+
+    def test_heartbeats_grow_a_span_and_changes_start_one(self):
+        for now in (100, 115, 130):
+            self.state(now, False, False)
+        self.state(140, True, True)
+        self.store.flush()
+        self.state(155, True, True)
+        self.assertEqual(
+            self.store.spans("radar1", 0, 1000),
+            [(VACANT, 100, 140), (MOVING, 140, 155)],
+        )
+
+    def test_silence_and_offline_leave_gaps(self):
+        self.state(100, True, False)
+        self.state(115, True, False)
+        self.state(200, True, False)  # Silent for too long.
+        self.state(215, True, False)
+        self.availability(216, b"offline")
+        self.state(220, True, False)
+        self.state(230, True, False)
+        self.assertEqual(
+            self.store.spans("radar1", 0, 1000),
+            [(STILL, 100, 115), (STILL, 200, 215), (STILL, 220, 230)],
+        )
+
+    def test_flicker_counts_as_movement(self):
+        for flush in (False, True):
+            name = f"pi{flush}".lower()
+            self.state(100, True, True, name=name)
+            for now in range(101, 110):
+                self.state(now, True, now % 2 == 0, name=name)
+                if flush:
+                    self.store.flush()
+            self.state(112, True, True, name=name)
+            self.assertEqual(
+                self.store.spans(name, 0, 1000),
+                [(MOVING, 100, 109), (STILL, 109, 112)],
+            )
+
+    def test_live_needs_an_online_sensor_and_a_fresh_report(self):
+        self.state(100, True, False, retained=True)
+        self.assertEqual(self.store.live(101), {})
+        self.state(100, True, False)
+        self.assertIsNone(self.store.live(101)["radar1"]["state"])
+        self.availability(101, b"online")
+        self.assertEqual(self.store.live(102)["radar1"]["state"], STILL)
+        self.assertIsNone(self.store.live(146)["radar1"]["state"])
+
+    def test_malformed_messages_are_ignored(self):
+        for topic, payload in (
+            ("presence/radar1/state", b"\xff"),
+            ("presence/radar1/state", b"[]"),
+            ("presence/radar1/state", b'{"occupied":false,"moving":true}'),
+            ("presence/radar1/state", b'{"occupied":1,"moving":0}'),
+            ("presence/Bad Name/availability", b"online"),
+            ("habitatio/radar1/radar", b"{}"),
+            ("habitatio/radar1", b"x"),
+        ):
+            self.store.observe(topic, payload, False, 1)
+        self.assertEqual(self.store.sensors, {})
+
+    def test_details_settings_and_pruning_survive_a_restart(self):
+        body = {
+            "moving": True, "moving_cm": 310, "moving_signal": 62,
+            "still": False, "still_cm": 0, "still_signal": 0, "detection_cm": 310,
+            "moving_gates": list(range(9)), "still_gates": [0, 0, *range(7)],
+        }  # fmt: skip
+        for now in (100, 200):
+            self.store.observe(
+                "habitatio/radar1/radar", json.dumps(body).encode(), False, now
+            )
+        self.store.observe(
+            "habitatio/radar1/number/vacancy_delay/state", b"5", True, 100
+        )
+        self.store.measure("radar1", "empty", 90, 210)
+        self.store.close()
+        self.store = Store(self.path)
+        self.assertEqual(self.store.settings("radar1"), {"vacancy_delay": "5"})
+        window = self.store.measurement("radar1", "empty")
+        self.assertEqual(window, (90, 210))
+        self.assertEqual(len(self.store.gates("radar1", *window)), 2)
+        self.store.prune(150)
+        self.assertEqual(
+            self.store.gates("radar1", *window),
+            [(200, bytes(range(9)), bytes([0, 0, *range(7)]))],
+        )
+
+
+class TimelineTests(unittest.TestCase):
+    def test_short_visits_stay_visible_and_gaps_stay_open(self):
+        spans = [(VACANT, 0, 41), (MOVING, 41, 42), (VACANT, 42, 50), (STILL, 80, 99)]
+        self.assertEqual(
+            timeline(spans, 0, 100, 10),
+            [[VACANT, 0, 40], [MOVING, 40, 50], [VACANT, 50, 60], [STILL, 80, 100]],
+        )
+        self.assertEqual(totals(spans), [49, 19, 1])
+
+
+class TuningTests(unittest.TestCase):
+    def test_lowers_only_the_gate_where_the_person_shows(self):
+        result = suggest(rows([12] * 120), rows([25, 14, 30] * 40), settings())
+        self.assertEqual(result["changes"], {"gate_4_still_threshold": [40, 16]})
+        self.assertEqual(result["before"]["gap"], 119)
+        self.assertEqual(result["after"], {"false": 0, "gap": 2})
+        self.assertTrue(result["enough"])
+
+    def test_lengthens_the_delay_to_bridge_gaps(self):
+        still = rows(([30] + [5] * 19) * 6)
+        result = suggest(rows([10] * 120), still, settings())
+        self.assertEqual(result["after"]["gap"], 20)
+        self.assertEqual(result["changes"]["vacancy_delay"], [5, 30])
+        self.assertTrue(result["enough"])
+        result = suggest(rows([10] * 120), still, settings(vacancy_delay="200"))
+        self.assertNotIn("vacancy_delay", result["changes"])
+
+    def test_raises_a_threshold_the_empty_room_exceeds(self):
+        result = suggest(rows([45] * 120), rows([46] * 120), settings())
+        self.assertEqual(result["changes"]["gate_4_still_threshold"], [40, 49])
+        self.assertFalse(result["enough"])
+
+    def test_reports_false_movement_and_missing_data(self):
+        result = suggest(rows([5] * 120, moving=60), rows([50] * 120), settings())
+        self.assertEqual(result["after"]["false"], 120)
+        self.assertFalse(result["enough"])
+        self.assertIn("error", suggest([], rows([50] * 120), settings()))
+        self.assertIn("error", suggest(rows([5] * 99), rows([50] * 99), {}))
+
+
+class ConfigTests(unittest.TestCase):
+    def test_example_needs_its_own_web_password(self):
+        example = Path(__file__).parents[1] / "examples/hub.toml"
+        with self.assertRaisesRegex(ValueError, "web.password"):
+            load_config(example)
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "hub.toml"
+            path.write_text(example.read_text().replace("replace-me", "secret"))
+            self.assertEqual(load_config(path).names, {"radar1": "Bedroom"})
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -19,6 +19,10 @@ light = ["smbus2>=0.5,<1"]
 
 [project.scripts]
 habitatio = "habitatio.__main__:main"
+habitatio-hub = "habitatio.hub.__main__:main"
 
 [tool.setuptools]
-packages = ["habitatio"]
+packages = ["habitatio", "habitatio.hub"]
+
+[tool.setuptools.package-data]
+"habitatio.hub" = ["page.html"]

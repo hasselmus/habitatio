@@ -1,0 +1,21 @@
+# Radar details (one row per second and radar) are deleted after this many days.
+# Occupancy history is small and kept for good.
+detail_days = 30
+# Keep the ESP32 radars' gate details on. The threshold suggestions need them.
+gate_details = true
+
+[mqtt]
+host = "localhost"
+port = 1883
+username = "habitatio"
+password = "replace-me"
+
+# The login for the web page. Choose a new password.
+[web]
+port = 8090
+username = "habitatio"
+password = "replace-me"
+
+# Optional names to show instead of the sensor IDs.
+[names]
+radar1 = "Bedroom"

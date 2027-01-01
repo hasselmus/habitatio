@@ -248,6 +248,10 @@ In **Homebridge → Config**, add the object from [homebridge-tigger.json](examp
 
 For small dedicated radar and light sensor nodes without a full Linux installation, see the [ESPHome firmware and central Raspberry Pi supervision guide](esp32/README.md). These nodes use the existing MQTT topics and coexist with Raspberry Pi nodes.
 
+## Log and view all sensors
+
+The optional [hub](docs/hub.md) runs on the Pi 4B. It records every radar, shows live status and a timeline on a web page, and suggests thresholds for noticing people who sit or lie still.
+
 ## Development
 
 ```sh

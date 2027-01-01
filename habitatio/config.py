@@ -51,6 +51,19 @@ class Config:
         return f"{self.topic}/{suffix}"
 
 
+def check_mqtt(mqtt: MqttConfig) -> None:
+    if not isinstance(mqtt.host, str) or not mqtt.host.strip():
+        raise ValueError("mqtt.host must be a hostname or IP address")
+    if type(mqtt.port) is not int or not 1 <= mqtt.port <= 65535:
+        raise ValueError("mqtt.port must be between 1 and 65535")
+    for option in ("username", "password", "ca_file"):
+        value = getattr(mqtt, option)
+        if value is not None and (not isinstance(value, str) or not value):
+            raise ValueError(f"mqtt.{option} must be a non-empty string when set")
+    if mqtt.password and not mqtt.username:
+        raise ValueError("mqtt.password requires mqtt.username")
+
+
 def load_config(path: Path) -> Config:
     with path.open("rb") as file:
         data = tomllib.load(file)
@@ -99,14 +112,5 @@ def load_config(path: Path) -> Config:
     else:
         raise ValueError("radar.transport must be uart or ble")
 
-    if not isinstance(mqtt.host, str) or not mqtt.host.strip():
-        raise ValueError("mqtt.host must be a hostname or IP address")
-    if type(mqtt.port) is not int or not 1 <= mqtt.port <= 65535:
-        raise ValueError("mqtt.port must be between 1 and 65535")
-    for option in ("username", "password", "ca_file"):
-        value = getattr(mqtt, option)
-        if value is not None and (not isinstance(value, str) or not value):
-            raise ValueError(f"mqtt.{option} must be a non-empty string when set")
-    if mqtt.password and not mqtt.username:
-        raise ValueError("mqtt.password requires mqtt.username")
+    check_mqtt(mqtt)
     return config
