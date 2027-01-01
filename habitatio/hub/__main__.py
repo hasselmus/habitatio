@@ -9,6 +9,8 @@ import sqlite3
 import ssl
 import time
 import tomllib
+from collections.abc import Coroutine
+from contextlib import suppress
 from dataclasses import dataclass, field
 from importlib.util import find_spec
 from pathlib import Path
@@ -31,6 +33,7 @@ TOPICS = [
 ]
 FLUSH = 30
 RETRY_DETAILS = 60
+COLLECT = 2  # Seconds for the broker to send a sensor's retained messages.
 
 
 @dataclass(frozen=True)
@@ -85,11 +88,48 @@ def load_config(path: Path) -> HubConfig:
     return config
 
 
-class Commands:
-    """Lets web threads publish radar settings through the MQTT connection."""
+def connect(
+    config: MqttConfig, tls: ssl.SSLContext | None, identifier: str
+) -> aiomqtt.Client:
+    return aiomqtt.Client(
+        config.host,
+        port=config.port,
+        username=config.username,
+        password=config.password,
+        tls_context=tls,
+        identifier=identifier,
+        clean_session=True,
+        keepalive=15,
+        timeout=4,
+    )
 
-    def __init__(self, loop: asyncio.AbstractEventLoop) -> None:
-        self.loop = loop
+
+async def clear_retained(
+    config: MqttConfig, tls: ssl.SSLContext | None, name: str
+) -> None:
+    """Delete everything that the broker still keeps for one sensor."""
+    async with connect(config, tls, "habitatio-hub-remove") as client:
+        await client.subscribe([(f"presence/{name}/#", 1), (f"habitatio/{name}/#", 1)])
+        topics = set()
+        with suppress(TimeoutError):
+            async with asyncio.timeout(COLLECT):
+                async for message in client.messages:
+                    if message.retain:
+                        topics.add(message.topic.value)
+        for topic in topics:
+            await client.publish(topic, b"", qos=1, retain=True)
+
+
+class Commands:
+    """Lets web threads use MQTT from the hub's event loop."""
+
+    def __init__(
+        self,
+        loop: asyncio.AbstractEventLoop,
+        config: MqttConfig,
+        tls: ssl.SSLContext | None,
+    ) -> None:
+        self.loop, self.config, self.tls = loop, config, tls
         self.client: aiomqtt.Client | None = None
 
     def send(self, topics: dict[str, str]) -> None:
@@ -101,8 +141,14 @@ class Commands:
             for topic, payload in topics.items():
                 await client.publish(topic, payload, qos=1)
 
+        self._wait(publish())
+
+    def clear(self, name: str) -> None:
+        self._wait(clear_retained(self.config, self.tls, name))
+
+    def _wait(self, work: Coroutine) -> None:
         try:
-            asyncio.run_coroutine_threadsafe(publish(), self.loop).result(10)
+            asyncio.run_coroutine_threadsafe(work, self.loop).result(15)
         except (aiomqtt.MqttError, TimeoutError) as error:
             raise ConnectionError(f"MQTT: {error}") from error
 
@@ -113,17 +159,7 @@ async def record(
     backoff = 1
     while True:
         try:
-            async with aiomqtt.Client(
-                config.mqtt.host,
-                port=config.mqtt.port,
-                username=config.mqtt.username,
-                password=config.mqtt.password,
-                tls_context=tls,
-                identifier="habitatio-hub",
-                clean_session=True,
-                keepalive=15,
-                timeout=4,
-            ) as client:
+            async with connect(config.mqtt, tls, "habitatio-hub") as client:
                 await client.subscribe(TOPICS)
                 LOG.info("Connected to MQTT broker at %s", config.mqtt.host)
                 backoff = 1
@@ -175,9 +211,11 @@ async def run(config: HubConfig, tls: ssl.SSLContext | None, plan) -> None:
     for sig in (signal.SIGTERM, signal.SIGINT):
         loop.add_signal_handler(sig, stop.set)
     store = Store(config.database)
-    commands = Commands(loop)
+    commands = Commands(loop, config.mqtt, tls)
     labels: dict[str, str] = {}
-    web = Web(config.web, config.names, labels, store, commands.send, plan)
+    web = Web(
+        config.web, config.names, labels, store, commands.send, commands.clear, plan
+    )
     web.start()
     LOG.info("Web page on port %s", config.web.port)
     try:
