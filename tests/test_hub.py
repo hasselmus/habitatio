@@ -182,18 +182,19 @@ class MatterTests(unittest.TestCase):
                 "2/57/17": True,
                 "2/1030/0": 0,
                 "3/57/17": False,
-                "3/1030/0": 1,
+                "4/1030/0": 1,
             },
+            "endpoint_parents": {"1": 0, "2": 1, "3": 1, "4": 3},
         }
 
         def states(now):
             nodes.report(store, labels, now)
-            return [store.live(now)[f"pir-1-{i}"]["state"] for i in (2, 3)]
+            return [store.live(now)[f"pir-1-{i}"]["state"] for i in (2, 4)]
 
         nodes.apply({"event": "node_updated", "data": {**node, "node_id": 9}})
         nodes.apply({"message_id": "listen", "result": [node]})
         self.assertEqual(states(100), [VACANT, None])
-        self.assertEqual(labels, {"pir-1-2": "Hall", "pir-1-3": "Hub"})
+        self.assertEqual(labels, {"pir-1-2": "Hall", "pir-1-4": "Hub"})
         nodes.apply({"event": "attribute_updated", "data": [1, "2/1030/0", 1]})
         self.assertEqual(states(110), [MOVING, None])
         nodes.apply({"event": "node_updated", "data": {**node, "available": False}})
