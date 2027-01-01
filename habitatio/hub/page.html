@@ -337,7 +337,7 @@ function showResult() {
   table.append(head, ...r.gates.map(g => {
     const row = el("tr");
     row.append(...[g.gate, g.empty, g.typical, g.strongest, g.now].map(v => el("td", v)),
-      el("td", g.suggested, {className: g.suggested !== g.now ? "changed" : ""}));
+      el("td", g.suggested ?? "out of range", {className: g.suggested == null ? "muted" : g.suggested !== g.now ? "changed" : ""}));
     return row;
   }));
   const wrap = el("div", null, {className: "scroll"});
