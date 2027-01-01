@@ -3,8 +3,9 @@
 detail_days = 30
 # Keep the ESP32 radars' gate details on. The threshold suggestions need them.
 gate_details = true
-# Optional floor plan and Matter motion sensors. See docs/hub.md.
+# Optional floor plan. See docs/hub.md.
 # map = "/etc/habitatio/map.toml"
+# Only if you run a Matter Server. Not needed with environment-logger.
 # matter = "ws://localhost:5580/ws"
 
 [mqtt]
@@ -15,7 +16,7 @@ password = "replace-me"
 
 # The login for the web page. Choose a new password.
 [web]
-port = 8090
+port = 8095
 username = "habitatio"
 password = "replace-me"
 

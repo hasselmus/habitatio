@@ -36,7 +36,7 @@ RETRY_DETAILS = 60
 @dataclass(frozen=True)
 class WebConfig:
     host: str = "0.0.0.0"
-    port: int = 8090
+    port: int = 8095
     username: str = "habitatio"
     password: str = field(default="", repr=False)
 
