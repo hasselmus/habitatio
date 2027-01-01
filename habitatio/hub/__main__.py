@@ -19,7 +19,7 @@ from ..config import MqttConfig, check_mqtt
 from .matter import pair, watch
 from .plan import load_plan
 from .store import Store
-from .web import Web
+from .web import Web, WebError
 
 LOG = logging.getLogger("habitatio-hub")
 TOPICS = [
@@ -235,7 +235,11 @@ def main() -> int:
     if args.check_config:
         LOG.info("Configuration valid")
     else:
-        asyncio.run(run(config, tls, plan))
+        try:
+            asyncio.run(run(config, tls, plan))
+        except WebError as error:
+            LOG.error("%s", error)
+            return 1
     return 0
 
 

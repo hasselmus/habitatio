@@ -19,6 +19,10 @@ LEAD = 30  # Seconds to leave the room or settle down before measuring.
 MEASURE = 120
 
 
+class WebError(Exception):
+    pass
+
+
 class Web:
     def __init__(self, config, names, labels, store, send, plan=None) -> None:
         self.names, self.labels = names, labels
@@ -27,7 +31,14 @@ class Web:
         login = f"{config.username}:{config.password}".encode()
         self.login = b"Basic " + base64.b64encode(login)
         handler = type("Handler", (Handler,), {"web": self})
-        self.server = ThreadingHTTPServer((config.host, config.port), handler)
+        try:
+            self.server = ThreadingHTTPServer((config.host, config.port), handler)
+        except OSError as error:
+            raise WebError(
+                f"Cannot open the web page on {config.host}:{config.port}: "
+                f"{error.strerror}. If another program uses the port, "
+                "choose another one under [web] in hub.toml"
+            ) from error
         self.server.daemon_threads = True
 
     def start(self) -> None:
