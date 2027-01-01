@@ -3,17 +3,21 @@
 import argparse
 import asyncio
 import logging
+import re
 import signal
 import sqlite3
 import ssl
 import time
 import tomllib
 from dataclasses import dataclass, field
+from importlib.util import find_spec
 from pathlib import Path
 
 import aiomqtt
 
 from ..config import MqttConfig, check_mqtt
+from .matter import pair, watch
+from .plan import load_plan
 from .store import Store
 from .web import Web
 
@@ -45,6 +49,8 @@ class HubConfig:
     detail_days: float = 30
     gate_details: bool = True
     names: dict[str, str] = field(default_factory=dict)
+    map: str = ""
+    matter: str = ""
 
 
 def load_config(path: Path) -> HubConfig:
@@ -66,6 +72,12 @@ def load_config(path: Path) -> HubConfig:
         raise ValueError("detail_days must be a positive number")
     if type(config.gate_details) is not bool:
         raise ValueError("gate_details must be true or false")
+    if not isinstance(config.map, str):
+        raise ValueError("map must be the path to a map.toml file")
+    if not isinstance(config.matter, str) or not re.match(r"$|wss?://", config.matter):
+        raise ValueError("matter must be a ws:// address")
+    if config.matter and find_spec("websockets") is None:
+        raise ValueError("matter requires the Habitatio matter extra")
     if not isinstance(config.names, dict) or not all(
         isinstance(name, str) for name in config.names.values()
     ):
@@ -157,14 +169,15 @@ async def maintain(config: HubConfig, store: Store) -> None:
         await asyncio.sleep(FLUSH)
 
 
-async def run(config: HubConfig, tls: ssl.SSLContext | None) -> None:
+async def run(config: HubConfig, tls: ssl.SSLContext | None, plan) -> None:
     stop = asyncio.Event()
     loop = asyncio.get_running_loop()
     for sig in (signal.SIGTERM, signal.SIGINT):
         loop.add_signal_handler(sig, stop.set)
     store = Store(config.database)
     commands = Commands(loop)
-    web = Web(config.web, config.names, store, commands.send)
+    labels: dict[str, str] = {}
+    web = Web(config.web, config.names, labels, store, commands.send, plan)
     web.start()
     LOG.info("Web page on port %s", config.web.port)
     try:
@@ -173,6 +186,8 @@ async def run(config: HubConfig, tls: ssl.SSLContext | None) -> None:
                 tasks.create_task(record(config, store, commands, tls)),
                 tasks.create_task(maintain(config, store)),
             ]
+            if config.matter:
+                jobs.append(tasks.create_task(watch(config.matter, store, labels)))
             await stop.wait()
             for job in jobs:
                 job.cancel()
@@ -187,6 +202,9 @@ def main() -> int:
     parser.add_argument(
         "--check-config", action="store_true", help="validate configuration and exit"
     )
+    parser.add_argument(
+        "--pair", metavar="CODE", help="pair a Matter device or bridge, then exit"
+    )
     args = parser.parse_args()
     logging.basicConfig(level=logging.INFO, format="%(levelname)s %(message)s")
     try:
@@ -196,13 +214,28 @@ def main() -> int:
             if config.mqtt.ca_file
             else None
         )
-    except (OSError, ValueError, TypeError) as error:
+        plan = load_plan(Path(config.map)) if config.map else None
+        if args.pair and not config.matter:
+            raise ValueError("set matter to the Matter Server's address first")
+    except (OSError, ValueError, TypeError, LookupError) as error:
         LOG.error("%s: %s", args.config, error)
         return 2
+    if args.pair:
+        LOG.info("Pairing. This can take a few minutes")
+        try:
+            found = asyncio.run(pair(config.matter, args.pair))
+        except (OSError, TimeoutError) as error:
+            LOG.error("Pairing failed: %s", error or "no answer in time")
+            return 1
+        for name, label in found.items():
+            LOG.info("Found %s (%s)", name, label)
+        if not found:
+            LOG.warning("Paired, but it has no motion sensors")
+        return 0
     if args.check_config:
         LOG.info("Configuration valid")
     else:
-        asyncio.run(run(config, tls))
+        asyncio.run(run(config, tls, plan))
     return 0
 
 

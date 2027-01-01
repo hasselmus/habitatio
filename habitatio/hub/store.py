@@ -112,6 +112,16 @@ class Store:
             elif channel == "habitatio/radar":
                 self._detail(name, json.loads(payload), now)
 
+    def report(self, name: str, state: int | None, now: float) -> None:
+        """Record a sensor whose liveness is already known. None means no data."""
+        with self.lock:
+            sensor = self._sensor(name)
+            sensor.online = state is not None
+            if state is None:
+                self._close(sensor)
+            else:
+                self._presence(name, state, now)
+
     def _close(self, sensor: Sensor) -> None:
         sensor.span = sensor.before = None
 
@@ -216,6 +226,7 @@ class Store:
                 fresh = bool(sensor.online and span and now - span.end < EXPIRY)
                 detail = sensor.detail if now - sensor.detail_at < 5 else None
                 result[name] = {
+                    "kind": "pir" if name.startswith("pir-") else "radar",
                     "state": span.state if fresh else None,
                     "since": span.start if fresh else None,
                     "seen": sensor.seen or None,

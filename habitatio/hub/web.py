@@ -20,8 +20,9 @@ MEASURE = 120
 
 
 class Web:
-    def __init__(self, config, names: dict[str, str], store, send) -> None:
-        self.names, self.store, self.send = names, store, send
+    def __init__(self, config, names, labels, store, send, plan=None) -> None:
+        self.names, self.labels = names, labels
+        self.store, self.send, self.plan = store, send, plan
         self.page = files(__package__).joinpath("page.html").read_bytes()
         login = f"{config.username}:{config.password}".encode()
         self.login = b"Basic " + base64.b64encode(login)
@@ -36,13 +37,17 @@ class Web:
         self.server.shutdown()
         self.server.server_close()
 
-    def get(self, path: str, query: dict[str, str]) -> dict:
+    def get(self, path: str, query: dict[str, str]) -> dict | tuple[bytes, str]:
         now = time.time()
         if path == "/api/live":
             sensors = self.store.live(now)
             for key, sensor in sensors.items():
-                sensor["name"] = self.names.get(key, key)
+                sensor["name"] = self.names.get(key) or self.labels.get(key, key)
             return {"now": now, "sensors": sensors}
+        if path == "/api/map":
+            return {"map": self.plan[0] if self.plan else None}
+        if path == "/map-image" and self.plan:
+            return self.plan[1:]
         if path == "/api/history":
             hours = min(max(float(query.get("hours", 24)), 1), 24 * 31)
             start = now - hours * 3600
@@ -139,15 +144,15 @@ class Handler(BaseHTTPRequestHandler):
         except Exception:
             LOG.exception("Web request failed")
             result, status = {"error": "Internal error, see the system log"}, 500
-        if isinstance(result, bytes):
-            self.reply(status, result, "text/html; charset=utf-8")
+        if isinstance(result, tuple):
+            self.reply(status, *result)
         else:
             self.reply(status, json.dumps(result).encode(), "application/json")
 
     def do_GET(self) -> None:
         url = urlsplit(self.path)
         if url.path == "/":
-            self.answer(lambda: self.web.page)
+            self.answer(lambda: (self.web.page, "text/html; charset=utf-8"))
             return
         query = {key: values[-1] for key, values in parse_qs(url.query).items()}
         self.answer(lambda: self.web.get(url.path, query))

@@ -16,6 +16,7 @@ dependencies = [
 [project.optional-dependencies]
 ble = ["bleak>=1.1,<2"]
 light = ["smbus2>=0.5,<1"]
+matter = ["websockets>=14,<17"]
 
 [project.scripts]
 habitatio = "habitatio.__main__:main"
