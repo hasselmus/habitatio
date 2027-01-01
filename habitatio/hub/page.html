@@ -1,0 +1,291 @@
+<!doctype html>
+<html lang="en-GB">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Habitatio</title>
+<style>
+:root {
+  color-scheme: light;
+  --page: #f6f6f5; --surface: #ffffff; --line: #e2e2e0;
+  --text: #191919; --text-2: #666666;
+  --vacant: #e9e9e7; --still: #84b9f3; --moving: #1757ac; --bad: #b3261e;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    color-scheme: dark;
+    --page: #101010; --surface: #191919; --line: #333333;
+    --text: #efefef; --text-2: #9c9c9c;
+    --vacant: #303030; --still: #1757ac; --moving: #84b9f3; --bad: #ff8a80;
+  }
+}
+* { box-sizing: border-box; }
+body { margin: 0 auto; padding: 16px; max-width: 960px; background: var(--page);
+  color: var(--text); font: 15px/1.45 system-ui, sans-serif; }
+h1 { font-size: 20px; margin: 0 0 12px; }
+h2 { font-size: 16px; margin: 0; }
+section { background: var(--surface); border: 1px solid var(--line); border-radius: 10px;
+  padding: 14px; margin-bottom: 14px; }
+.head { display: flex; flex-wrap: wrap; gap: 8px; align-items: center;
+  justify-content: space-between; margin-bottom: 12px; }
+.cards { display: grid; gap: 14px; margin-bottom: 14px;
+  grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); }
+.cards section { margin: 0; }
+.state { font-size: 22px; font-weight: 600; display: flex; gap: 8px; align-items: center; }
+.dot { width: 12px; height: 12px; border-radius: 50%; flex: none; }
+.muted { color: var(--text-2); font-size: 13px; }
+.bad { color: var(--bad); }
+button, select { font: inherit; color: inherit; background: var(--surface);
+  border: 1px solid var(--line); border-radius: 8px; padding: 7px 12px; }
+button { cursor: pointer; }
+button[aria-pressed=true], button.main { background: var(--text); color: var(--surface); }
+button:disabled { opacity: .5; cursor: default; }
+.row { margin-bottom: 12px; }
+.track { position: relative; height: 26px; border-radius: 4px; overflow: hidden;
+  border: 1px solid var(--line); touch-action: pan-y;
+  background: repeating-linear-gradient(135deg, transparent 0 4px, var(--line) 4px 5px); }
+.track i { position: absolute; top: 0; bottom: 0; }
+.axis { position: relative; height: 18px; }
+.axis span { position: absolute; transform: translateX(-50%); white-space: nowrap; }
+.legend { display: flex; flex-wrap: wrap; gap: 14px; margin-top: 8px; }
+.legend b { display: inline-block; width: 12px; height: 12px; border-radius: 3px;
+  margin-right: 5px; vertical-align: -1px; border: 1px solid var(--line); }
+#tip { position: fixed; pointer-events: none; background: var(--text); color: var(--surface);
+  padding: 5px 9px; border-radius: 6px; font-size: 13px; white-space: nowrap; }
+.scroll { overflow-x: auto; }
+table { border-collapse: collapse; width: 100%; font-variant-numeric: tabular-nums; }
+th, td { text-align: right; padding: 5px 8px; border-bottom: 1px solid var(--line); }
+td { white-space: nowrap; }
+th:first-child, td:first-child { text-align: left; }
+th { font-weight: 500; color: var(--text-2); font-size: 13px; }
+.changed { font-weight: 700; }
+.actions { display: flex; flex-wrap: wrap; gap: 8px; margin: 10px 0; }
+</style>
+</head>
+<body>
+<h1>Habitatio</h1>
+<div id="problem" class="bad" role="status"></div>
+<div id="cards" class="cards"></div>
+
+<section>
+  <div class="head"><h2>Timeline</h2>
+    <div id="ranges">
+      <button data-hours="6">6 h</button>
+      <button data-hours="24" aria-pressed="true">24 h</button>
+      <button data-hours="168">7 days</button>
+    </div>
+  </div>
+  <div id="timeline"></div>
+  <div class="legend muted">
+    <span><b style="background:var(--moving)"></b>Moving</span>
+    <span><b style="background:var(--still)"></b>Still</span>
+    <span><b style="background:var(--vacant)"></b>Vacant</span>
+    <span><b class="track" style="height:12px"></b>No data</span>
+  </div>
+  <p id="resolution" class="muted"></p>
+  <div class="scroll"><table id="totals"></table></div>
+</section>
+
+<section id="tuning" hidden>
+  <div class="head"><h2>Tune still detection</h2><select id="sensor" aria-label="Sensor"></select></div>
+  <p class="muted">Make both measurements. Each starts 30 seconds after you press the button and
+  takes 2 minutes. You can lock your phone meanwhile.</p>
+  <div class="actions">
+    <button data-kind="empty">Measure empty room</button>
+    <button data-kind="still">Measure someone still</button>
+  </div>
+  <div id="progress" class="muted" role="status"></div>
+  <div id="result"></div>
+</section>
+<div id="tip" hidden></div>
+
+<script>
+const $ = id => document.getElementById(id);
+const LABEL = ["Vacant", "Still", "Moving"];
+const COLOR = ["var(--vacant)", "var(--still)", "var(--moving)"];
+let hours = 24, names = {}, tuning = null, skew = 0;
+
+function el(tag, text, props = {}) {
+  const node = Object.assign(document.createElement(tag), props);
+  if (text != null) node.textContent = text;
+  return node;
+}
+async function call(path, body) {
+  const response = await fetch(path, body && {
+    method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(body)});
+  const data = await response.json();
+  if (!response.ok) throw new Error(data.error);
+  return data;
+}
+function span(seconds) {
+  seconds = Math.max(0, Math.round(seconds));
+  if (seconds < 60) return seconds + " s";
+  const minutes = Math.round(seconds / 60);
+  if (minutes < 60) return minutes + " min";
+  if (minutes >= 1440) return Math.round(minutes / 60) + " h";
+  return Math.floor(minutes / 60) + " h " + minutes % 60 + " min";
+}
+const clock = t => new Date(t * 1000).toLocaleTimeString("en-GB", {hour: "2-digit", minute: "2-digit"});
+const day = t => new Date(t * 1000).toLocaleDateString("en-GB", {weekday: "short", day: "numeric"});
+const when = t => hours > 24 ? day(t) + " " + clock(t) : clock(t);
+
+async function live() {
+  try {
+    const data = await call("/api/live");
+    skew = data.now - Date.now() / 1000;
+    $("problem").textContent = Object.keys(data.sensors).length ? "" : "No sensors heard yet.";
+    $("cards").replaceChildren(...Object.entries(data.sensors).map(([id, s]) => {
+      names[id] = s.name;
+      const card = el("section");
+      card.append(el("div", s.name, {className: "muted"}));
+      const state = el("div", null, {className: "state"});
+      const dot = el("span", null, {className: "dot"});
+      dot.style.background = s.state == null ? "var(--bad)" : COLOR[s.state];
+      state.append(dot, s.state == null ? "No data" : LABEL[s.state]);
+      card.append(state);
+      let note = s.state != null ? "for " + span(data.now - s.since)
+        : s.seen ? "last heard " + span(data.now - s.seen) + " ago" : "never heard from";
+      const d = s.detail;
+      if (d && (d.moving || d.still))
+        note += " · " + ((d.moving ? d.moving_cm : d.still_cm) / 100).toFixed(1) + " m away";
+      card.append(el("div", note, {className: "muted"}));
+      return card;
+    }));
+    const ids = Object.keys(data.sensors).filter(id => data.sensors[id].tunable);
+    if (ids.join() !== [...$("sensor").options].map(o => o.value).join()) {
+      const chosen = $("sensor").value;
+      $("sensor").replaceChildren(...ids.map(id => el("option", names[id], {value: id})));
+      if (ids.includes(chosen)) $("sensor").value = chosen;
+      $("tuning").hidden = !ids.length;
+      loadTuning();
+    }
+  } catch (error) { $("problem").textContent = "Cannot update: " + error.message; }
+}
+
+async function history() {
+  const asked = hours;
+  let data;
+  try { data = await call("/api/history?hours=" + asked); } catch { return; }
+  if (asked !== hours) return;
+  const length = data.end - data.start, percent = t => (t - data.start) / length * 100;
+  const rows = Object.entries(data.sensors).map(([id, s]) => {
+    const row = el("div", null, {className: "row"});
+    row.append(el("div", names[id] || id));
+    const track = el("div", null, {className: "track"});
+    for (const [state, from, to] of s.runs) {
+      const bar = el("i");
+      bar.style.cssText = `left:${percent(from)}%;width:${percent(to) - percent(from)}%;background:${COLOR[state]}`;
+      track.append(bar);
+    }
+    const show = event => {
+      const box = track.getBoundingClientRect();
+      const t = data.start + (event.clientX - box.left) / box.width * length;
+      const run = s.runs.find(r => r[1] <= t && t < r[2]);
+      $("tip").textContent = run ? `${LABEL[run[0]]} ${when(run[1])}–${when(run[2])}` : `No data ${when(t)}`;
+      $("tip").hidden = false;
+      const width = $("tip").offsetWidth;
+      $("tip").style.left = Math.max(4, Math.min(event.clientX - width / 2, innerWidth - width - 4)) + "px";
+      $("tip").style.top = box.top - 34 + "px";
+    };
+    track.addEventListener("pointermove", show);
+    track.addEventListener("pointerdown", show);
+    track.addEventListener("pointerleave", () => $("tip").hidden = true);
+    row.append(track);
+    return row;
+  });
+  const axis = el("div", null, {className: "axis muted"});
+  const step = {6: 1, 24: 4, 168: 24}[hours] * (innerWidth < 500 && hours !== 24 ? 2 : 1);
+  const tick = new Date(data.start * 1000);
+  tick.setHours(hours === 168 ? 24 : Math.ceil((tick.getHours() + 1) / step) * step, 0, 0, 0);
+  for (; tick / 1000 < data.end; tick.setHours(tick.getHours() + step)) {
+    const at = percent(tick / 1000);
+    if (at < 4 || at > 96) continue;
+    const label = el("span", hours === 168 ? day(tick / 1000) : clock(tick / 1000));
+    label.style.left = at + "%";
+    axis.append(label);
+  }
+  $("timeline").replaceChildren(...rows, axis);
+  $("resolution").textContent = `Each ${span(length / 720)} shows the most active state within it. The totals are exact.`;
+  const head = el("tr");
+  head.append(...["Sensor", ...LABEL, "No data"].map(t => el("th", t)));
+  $("totals").replaceChildren(head, ...Object.entries(data.sensors).map(([id, s]) => {
+    const row = el("tr"), known = s.totals.reduce((a, b) => a + b, 0);
+    row.append(el("td", names[id] || id), ...[...s.totals, length - known].map(t => el("td", span(t))));
+    return row;
+  }));
+}
+
+async function loadTuning() {
+  if (!$("sensor").value) return;
+  try { tuning = await call("/api/tuning?sensor=" + encodeURIComponent($("sensor").value)); }
+  catch (error) { $("progress").textContent = error.message; return; }
+  showResult();
+  progress();
+}
+function progress() {
+  if (!tuning) return;
+  const now = Date.now() / 1000 + skew, lines = [];
+  let busy = false;
+  for (const [kind, title] of [["empty", "Empty room"], ["still", "Someone still"]]) {
+    const m = tuning.measurements[kind];
+    if (!m) { lines.push(title + ": not measured"); continue; }
+    if (now < m[0]) { busy = true; lines.push(`${title}: starts in ${span(m[0] - now)}`); }
+    else if (now < m[1]) { busy = true; lines.push(`${title}: measuring, ${span(m[1] - now)} left`); }
+    else lines.push(`${title}: measured ${day(m[1])} ${clock(m[1])}`);
+  }
+  $("progress").textContent = lines.join(" · ");
+  document.querySelectorAll("[data-kind]").forEach(b => b.disabled = busy);
+  if (progress.busy && !busy) setTimeout(loadTuning, 1500);
+  progress.busy = busy;
+}
+function showResult() {
+  const r = tuning.result, box = $("result");
+  box.replaceChildren();
+  if (!r) return;
+  if (r.error) { box.append(el("p", r.error, {className: "bad"})); return; }
+  const table = el("table"), head = el("tr");
+  head.append(...["Gate", "Empty, highest", "Still, typical", "Still, highest", "Threshold now", "Suggested"].map(t => el("th", t)));
+  table.append(head, ...r.gates.map(g => {
+    const row = el("tr");
+    row.append(...[g.gate, g.empty, g.typical, g.strongest, g.now].map(v => el("td", v)),
+      el("td", g.suggested, {className: g.suggested !== g.now ? "changed" : ""}));
+    return row;
+  }));
+  const wrap = el("div", null, {className: "scroll"});
+  wrap.append(table);
+  box.append(wrap, el("p", `Longest time without noticing the still person: ${span(r.before.gap)} now, ${span(r.after.gap)} with the suggestion.`));
+  if (r.after.false) box.append(el("p", `The empty room would still give ${r.after.false} false detections, from movement. Check whether someone moved nearby during the measurement.`, {className: "bad"}));
+  else if (!r.enough) box.append(el("p", "Settings alone cannot hold this person reliably. Move the radar closer or change its angle.", {className: "bad"}));
+  const changes = Object.entries(r.changes);
+  if (!changes.length) { box.append(el("p", "No changes suggested.")); return; }
+  box.append(el("p", "Changes: " + changes.map(([k, [a, b]]) => `${k.replaceAll("_", " ")} ${a} → ${b}`).join(", ") + "."));
+  const apply = el("button", "Apply to the radar", {className: "main"});
+  apply.onclick = async () => {
+    apply.disabled = true;
+    try {
+      await call("/api/apply", {sensor: $("sensor").value, changes: r.changes});
+      apply.textContent = "Sent";
+      setTimeout(loadTuning, 15000);
+    } catch (error) { apply.disabled = false; $("progress").textContent = error.message; }
+  };
+  box.append(apply);
+}
+
+document.querySelectorAll("[data-kind]").forEach(b => b.onclick = async () => {
+  try { tuning = await call("/api/measure", {sensor: $("sensor").value, kind: b.dataset.kind}); showResult(); progress(); }
+  catch (error) { $("progress").textContent = error.message; }
+});
+$("sensor").onchange = () => { progress.busy = false; loadTuning(); };
+$("ranges").onclick = event => {
+  if (!event.target.dataset.hours) return;
+  hours = +event.target.dataset.hours;
+  for (const b of $("ranges").children) b.setAttribute("aria-pressed", b === event.target);
+  history();
+};
+live().then(history);
+setInterval(live, 2000);
+setInterval(progress, 1000);
+setInterval(history, 60000);
+</script>
+</body>
+</html>
