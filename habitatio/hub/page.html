@@ -40,6 +40,7 @@ button, select { font: inherit; color: inherit; background: var(--surface);
 button { cursor: pointer; }
 button[aria-pressed=true], button.main { background: var(--text); color: var(--surface); }
 button:disabled { opacity: .5; cursor: default; }
+.remove { margin-top: 10px; padding: 4px 10px; font-size: 13px; }
 .row { margin-bottom: 12px; }
 .track { position: relative; height: 26px; border-radius: 4px; overflow: hidden;
   border: 1px solid var(--line); touch-action: pan-y;
@@ -106,6 +107,7 @@ th { font-weight: 500; color: var(--text-2); font-size: 13px; }
 const $ = id => document.getElementById(id);
 const LABEL = ["Vacant", "Still", "Moving"];
 const COLOR = ["var(--vacant)", "var(--still)", "var(--moving)"];
+const removing = new Set();
 let plan = null, hours = 24, names = {}, tuning = null, skew = 0;
 
 function el(tag, text, props = {}) {
@@ -138,7 +140,7 @@ async function live() {
     skew = data.now - Date.now() / 1000;
     $("problem").textContent = Object.keys(data.sensors).length ? "" : "No sensors heard yet.";
     drawPlan(data.sensors);
-    $("cards").replaceChildren(...Object.entries(data.sensors).map(([id, s]) => {
+    const cards = Object.entries(data.sensors).map(([id, s]) => {
       names[id] = s.name;
       const card = el("section");
       card.append(el("div", s.name === id ? id : `${s.name} (${id})`, {className: "muted"}));
@@ -153,8 +155,19 @@ async function live() {
       if (d && (d.moving || d.still))
         note += " · " + ((d.moving ? d.moving_cm : d.still_cm) / 100).toFixed(1) + " m away";
       card.append(el("div", note, {className: "muted"}));
+      if (s.removable) {
+        const busy = removing.has(id);
+        const button = el("button", busy ? "Removing…" : "Remove", {className: "remove", disabled: busy});
+        button.setAttribute("aria-label", "Remove " + s.name);
+        button.onclick = () => remove(id);
+        card.append(button);
+      }
       return card;
-    }));
+    });
+    // Keep unchanged cards, so that a button is not replaced while it is pressed.
+    const old = [...$("cards").children];
+    if (old.length !== cards.length) $("cards").replaceChildren(...cards);
+    else old.forEach((card, i) => card.isEqualNode(cards[i]) || card.replaceWith(cards[i]));
     const ids = Object.keys(data.sensors).filter(id => data.sensors[id].tunable);
     if (ids.join() !== [...$("sensor").options].map(o => o.value).join()) {
       const chosen = $("sensor").value;
@@ -164,6 +177,17 @@ async function live() {
       loadTuning();
     }
   } catch (error) { $("problem").textContent = "Cannot update: " + error.message; }
+}
+
+async function remove(id) {
+  if (!confirm(`Remove ${id} and its recorded history? This cannot be undone. A sensor that is still in use comes back when it reports again.`)) return;
+  removing.add(id);
+  live();
+  try { await call("/api/remove", {sensor: id}); }
+  catch (error) { alert(`Could not remove ${id}: ${error.message}`); }
+  removing.delete(id);
+  live();
+  history();
 }
 
 const INK = ["#9a9a96", "#338ced", "#0f4a96"];  // On the plan's own white background.

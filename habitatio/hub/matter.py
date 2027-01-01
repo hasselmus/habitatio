@@ -97,7 +97,13 @@ async def watch(url: str, store: Store, labels: dict[str, str]) -> None:
                         pass
                     nodes.report(store, labels, time.time())
         except (OSError, websockets.WebSocketException) as error:
-            LOG.warning("Matter Server: %s; retrying in %s s", error, backoff)
+            LOG.warning(
+                "No Matter Server at %s (%s). Switch off the matter line in hub.toml "
+                "if you do not use one. Retrying in %s s",
+                url,
+                error,
+                backoff,
+            )
         except (KeyError, TypeError, ValueError) as error:
             LOG.warning("Matter Server sent something unexpected: %r", error)
         await asyncio.sleep(backoff)

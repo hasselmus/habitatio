@@ -45,11 +45,11 @@ sudo systemctl enable --now habitatio-hub
 journalctl -u habitatio-hub -n 20 --no-pager
 ```
 
-The log should say `Connected to MQTT broker`. Open `http://pi.local:8090` and log in
+The log should say `Connected to MQTT broker`. Open `http://pi.local:8095` and log in
 as `habitatio` with the web password. Every sensor should appear within 15 seconds.
 
-If the log says `Address already in use`, another program has port 8090. Set another
-`port` under `[web]`, such as 8095, restart with `sudo systemctl restart habitatio-hub`
+If the log says `Address already in use`, another program has port 8095. Set another
+`port` under `[web]`, such as 8096, restart with `sudo systemctl restart habitatio-hub`
 and use that port in the address.
 
 The page shows when your home is empty, and the login is not encrypted. Keep it on
@@ -62,6 +62,16 @@ counted as vacant.
 
 On the longer ranges, each step of the timeline shows the most active state within
 it, so that a short visit stays visible. The table below the timeline is exact.
+
+## Remove an old sensor
+
+The hub also lists names that it only knows from old messages on the MQTT broker, such
+as a sensor that you have renamed. They show **No data** and **never heard from**.
+
+Press **Remove** on the sensor's card. This deletes its recorded history, and its
+old messages on the broker. The button appears when a sensor has been silent for an
+hour. A sensor that is still in use comes back when it reports again, without its
+earlier history.
 
 ## Tune still detection
 

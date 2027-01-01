@@ -90,6 +90,30 @@ class StoreTests(unittest.TestCase):
         self.assertEqual(self.store.live(102)["radar1"]["state"], STILL)
         self.assertIsNone(self.store.live(146)["radar1"]["state"])
 
+    def test_a_silent_sensor_can_be_removed_for_good(self):
+        self.availability(100, b"offline", name="old")
+        self.store.observe("habitatio/old/number/vacancy_delay/state", b"5", True, 100)
+        self.state(100, True, True, name="used")
+        self.state(110, True, True, name="used")
+        self.store.measure("used", "empty", 100, 110)
+        self.store.close()
+        self.store = Store(self.path)
+        self.assertEqual(self.store.live(200)["used"]["seen"], 110)
+        self.assertFalse(self.store.live(200)["used"]["removable"])
+        self.assertTrue(self.store.live(4000)["used"]["removable"])
+        self.assertTrue(self.store.live(4000)["old"]["removable"])
+        for name in ("old", "used"):
+            self.store.remove(name)
+        # The broker confirms cleared messages with empty ones.
+        self.store.observe("habitatio/old/number/vacancy_delay/state", b"", False, 1)
+        self.availability(4000, b"", name="old")
+        self.store.close()
+        self.store = Store(self.path)
+        self.assertEqual(self.store.live(4000), {})
+        self.state(5000, True, True, name="used")
+        self.assertEqual(self.store.spans("used", 0, 9000), [])
+        self.assertIsNone(self.store.measurement("used", "empty"))
+
     def test_malformed_messages_are_ignored(self):
         for topic, payload in (
             ("presence/radar1/state", b"\xff"),
@@ -225,7 +249,7 @@ class WebTests(unittest.TestCase):
             port = taken.getsockname()[1]
             config = WebConfig(host="127.0.0.1", port=port, password="secret")
             with self.assertRaisesRegex(WebError, f"{port}: Address already in use"):
-                Web(config, {}, {}, None, None)
+                Web(config, {}, {}, None, None, None)
 
 
 class ConfigTests(unittest.TestCase):

@@ -24,9 +24,9 @@ class WebError(Exception):
 
 
 class Web:
-    def __init__(self, config, names, labels, store, send, plan=None) -> None:
+    def __init__(self, config, names, labels, store, send, clear, plan=None) -> None:
         self.names, self.labels = names, labels
-        self.store, self.send, self.plan = store, send, plan
+        self.store, self.send, self.clear, self.plan = store, send, clear, plan
         self.page = files(__package__).joinpath("page.html").read_bytes()
         login = f"{config.username}:{config.password}".encode()
         self.login = b"Basic " + base64.b64encode(login)
@@ -82,6 +82,14 @@ class Web:
                 raise ValueError("kind must be empty or still")
             self.store.measure(name, body["kind"], now + LEAD, now + LEAD + MEASURE)
             return self.tuning(name, now)
+        if path == "/api/remove":
+            if not self.store.removable(name, now):
+                raise ValueError("This sensor was heard within the last hour.")
+            # The broker first, or its old messages would bring the sensor back.
+            self.clear(name)
+            self.store.remove(name)
+            LOG.info("Removed %s", name)
+            return {"removed": name}
         if path == "/api/apply":
             changes = (self.tuning(name, now).get("result") or {}).get("changes")
             # Apply exactly what the page showed, or nothing.

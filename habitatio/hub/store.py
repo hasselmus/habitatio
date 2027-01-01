@@ -15,6 +15,7 @@ from pathlib import Path
 VACANT, STILL, MOVING = 0, 1, 2
 EXPIRY = 45.0  # Three missed 15-second heartbeats.
 FLICKER = 2.0  # A shorter still spell between movements counts as movement.
+REMOVABLE = 3600.0  # Silent for this long before it can be removed.
 GATES = 9
 
 SCHEMA = """
@@ -75,6 +76,10 @@ class Store:
             "SELECT sensor, name, value FROM setting ORDER BY ts, rowid"
         ):
             names[key].settings[name] = value
+        for key, seen in self.db.execute(
+            "SELECT sensor, max(end) FROM span GROUP BY sensor"
+        ):
+            names[key].seen = seen
 
     def _sensor(self, name: str) -> Sensor:
         if name not in self.sensors:
@@ -90,6 +95,8 @@ class Store:
         parts = topic.split("/")
         if len(parts) < 3 or not re.fullmatch(r"[a-z0-9][a-z0-9_-]{0,62}", parts[1]):
             return
+        if not payload:
+            return  # Clears a retained message, for example in remove().
         name, channel = parts[1], "/".join([parts[0], *parts[2:]])
         with self.lock, suppress(ValueError, KeyError, TypeError):
             if channel == "presence/availability":
@@ -218,6 +225,21 @@ class Store:
                     (sensor.id, before),
                 )
 
+    def removable(self, name: str, now: float) -> bool:
+        with self.lock:
+            return now - self.sensors[name].seen > REMOVABLE
+
+    def remove(self, name: str) -> None:
+        """Forget a sensor and its history."""
+        with self.lock:
+            key = self.sensors[name].id
+            with self.db:
+                for table in ("span", "detail", "setting", "measurement"):
+                    self.db.execute(f"DELETE FROM {table} WHERE sensor = ?", (key,))
+                self.db.execute("DELETE FROM sensor WHERE id = ?", (key,))
+            self.details = [row for row in self.details if row[0] != key]
+            del self.sensors[name]
+
     def live(self, now: float) -> dict[str, dict]:
         with self.lock:
             result = {}
@@ -231,6 +253,7 @@ class Store:
                     "since": span.start if fresh else None,
                     "seen": sensor.seen or None,
                     "detail": detail if fresh else None,
+                    "removable": self.removable(name, now),
                     "tunable": "gate_2_still_threshold" in sensor.settings,
                 }
             return result
