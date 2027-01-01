@@ -103,7 +103,15 @@ Keep your own plan out of this repository if the repository is public.
 ## Add Matter motion sensors
 
 The hub can read motion sensors that support Matter, directly or through a bridge
-such as the Aqara Hub M2. They stay in the apps that they are in now. This needs a
+such as the Aqara Hub M2. They stay in the apps that they are in now.
+
+**If [environment-logger](https://github.com/hasselmus/environment-logger) already
+reads the same bridge on this Pi,** do not follow the steps below. Let it
+[forward the motion sensors](https://github.com/hasselmus/environment-logger#forwarding-motion-sensors-to-mqtt)
+instead. The hub finds them by itself under the IDs that you choose there, such as
+`pir-hall`, and the `matter` line in `hub.toml` stays switched off.
+
+Otherwise, install a Matter Server. This needs a
 64-bit Raspberry Pi OS (`uname -m` prints `aarch64`), IPv6 on the Pi, and the Pi on
 the same network as the bridge.
 

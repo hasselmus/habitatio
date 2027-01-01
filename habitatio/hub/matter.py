@@ -24,15 +24,23 @@ PAIR_TIMEOUT = 180
 def sensors(node: dict) -> dict[str, tuple[str, int | None]]:
     """Map sensor ID to (name, state). The state is None for an unreachable sensor."""
     attributes = node["attributes"]
+    parents = node.get("endpoint_parents") or {}
     result = {}
     for path, value in attributes.items():
         endpoint, _, attribute = path.partition("/")
         if attribute != OCCUPANCY:
             continue
         name = f"pir-{node['node_id']}-{endpoint}"
-        keys = [f"{endpoint}/{key}" for key in LABELS] + list(NODE_LABELS)
+        # A bridge may describe the device on an endpoint above the sensor's own.
+        chain, above = [endpoint], parents.get(endpoint)
+        while above is not None and str(above) not in ("0", *chain):
+            chain.append(str(above))
+            above = parents.get(str(above))
+        keys = [f"{one}/{key}" for one in chain for key in LABELS] + list(NODE_LABELS)
         label = next((attributes[key] for key in keys if attributes.get(key)), name)
-        alive = node["available"] and attributes.get(f"{endpoint}/{REACHABLE}", True)
+        alive = node["available"] and all(
+            attributes.get(f"{one}/{REACHABLE}", True) for one in chain
+        )
         state = (
             (MOVING if value & 1 else VACANT) if alive and value is not None else None
         )
