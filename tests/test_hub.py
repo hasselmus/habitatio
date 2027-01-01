@@ -1,13 +1,15 @@
 import json
+import socket
 import tempfile
 import unittest
 from pathlib import Path
 
-from habitatio.hub.__main__ import load_config
+from habitatio.hub.__main__ import WebConfig, load_config
 from habitatio.hub.matter import Nodes
 from habitatio.hub.plan import load_plan
 from habitatio.hub.store import MOVING, STILL, VACANT, Store, timeline, totals
 from habitatio.hub.tuning import suggest
+from habitatio.hub.web import Web, WebError
 
 
 def settings(**changes):
@@ -215,6 +217,15 @@ class PlanTests(unittest.TestCase):
             path.write_text(text.replace("facing = 270", 'facing = "left"'))
             with self.assertRaisesRegex(ValueError, "radar1"):
                 load_plan(path)
+
+
+class WebTests(unittest.TestCase):
+    def test_a_taken_port_is_named(self):
+        with socket.create_server(("127.0.0.1", 0)) as taken:
+            port = taken.getsockname()[1]
+            config = WebConfig(host="127.0.0.1", port=port, password="secret")
+            with self.assertRaisesRegex(WebError, f"{port}: Address already in use"):
+                Web(config, {}, {}, None, None)
 
 
 class ConfigTests(unittest.TestCase):

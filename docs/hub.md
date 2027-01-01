@@ -48,6 +48,10 @@ journalctl -u habitatio-hub -n 20 --no-pager
 The log should say `Connected to MQTT broker`. Open `http://pi.local:8090` and log in
 as `habitatio` with the web password. Every sensor should appear within 15 seconds.
 
+If the log says `Address already in use`, another program has port 8090. Set another
+`port` under `[web]`, such as 8095, restart with `sudo systemctl restart habitatio-hub`
+and use that port in the address.
+
 The page shows when your home is empty, and the login is not encrypted. Keep it on
 your home network and do not forward the port in your router.
 
