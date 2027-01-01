@@ -250,7 +250,7 @@ For small dedicated radar and light sensor nodes without a full Linux installati
 
 ## Log and view all sensors
 
-The optional [hub](docs/hub.md) runs on the Pi 4B. It records every radar, shows live status and a timeline on a web page, and suggests thresholds for noticing people who sit or lie still.
+The optional [hub](docs/hub.md) runs on the Pi 4B. It records every radar, shows live status and a timeline on a web page, can add a floor plan and Matter motion sensors, and suggests thresholds for noticing people who sit or lie still.
 
 ## Development
 

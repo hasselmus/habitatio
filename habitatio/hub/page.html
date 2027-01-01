@@ -59,12 +59,15 @@ td { white-space: nowrap; }
 th:first-child, td:first-child { text-align: left; }
 th { font-weight: 500; color: var(--text-2); font-size: 13px; }
 .changed { font-weight: 700; }
+#plan svg { display: block; width: 100%; max-height: 80vh; background: #fff; border-radius: 6px; }
+#plan polygon { transition: fill .4s, fill-opacity .4s; }
 .actions { display: flex; flex-wrap: wrap; gap: 8px; margin: 10px 0; }
 </style>
 </head>
 <body>
 <h1>Habitatio</h1>
 <div id="problem" class="bad" role="status"></div>
+<section id="plan" hidden></section>
 <div id="cards" class="cards"></div>
 
 <section>
@@ -103,7 +106,7 @@ th { font-weight: 500; color: var(--text-2); font-size: 13px; }
 const $ = id => document.getElementById(id);
 const LABEL = ["Vacant", "Still", "Moving"];
 const COLOR = ["var(--vacant)", "var(--still)", "var(--moving)"];
-let hours = 24, names = {}, tuning = null, skew = 0;
+let plan = null, hours = 24, names = {}, tuning = null, skew = 0;
 
 function el(tag, text, props = {}) {
   const node = Object.assign(document.createElement(tag), props);
@@ -134,14 +137,15 @@ async function live() {
     const data = await call("/api/live");
     skew = data.now - Date.now() / 1000;
     $("problem").textContent = Object.keys(data.sensors).length ? "" : "No sensors heard yet.";
+    drawPlan(data.sensors);
     $("cards").replaceChildren(...Object.entries(data.sensors).map(([id, s]) => {
       names[id] = s.name;
       const card = el("section");
-      card.append(el("div", s.name, {className: "muted"}));
+      card.append(el("div", s.name === id ? id : `${s.name} (${id})`, {className: "muted"}));
       const state = el("div", null, {className: "state"});
       const dot = el("span", null, {className: "dot"});
       dot.style.background = s.state == null ? "var(--bad)" : COLOR[s.state];
-      state.append(dot, s.state == null ? "No data" : LABEL[s.state]);
+      state.append(dot, s.state == null ? "No data" : s.kind === "pir" && !s.state ? "No movement" : LABEL[s.state]);
       card.append(state);
       let note = s.state != null ? "for " + span(data.now - s.since)
         : s.seen ? "last heard " + span(data.now - s.seen) + " ago" : "never heard from";
@@ -160,6 +164,67 @@ async function live() {
       loadTuning();
     }
   } catch (error) { $("problem").textContent = "Cannot update: " + error.message; }
+}
+
+const INK = ["#9a9a96", "#338ced", "#0f4a96"];  // On the plan's own white background.
+function svg(tag, attributes, parent) {
+  const node = document.createElementNS("http://www.w3.org/2000/svg", tag);
+  for (const [key, value] of Object.entries(attributes)) node.setAttribute(key, value);
+  parent?.append(node);
+  return node;
+}
+// A point at some metres and degrees from a radar. 0 is up in the image.
+function at(radar, metres, degrees) {
+  const angle = (radar.facing + degrees) * Math.PI / 180, r = metres * plan.scale;
+  return `${(radar.x + r * Math.sin(angle)).toFixed(1)} ${(radar.y - r * Math.cos(angle)).toFixed(1)}`;
+}
+const arc = (radar, metres) => {
+  const r = metres * plan.scale;
+  return `${at(radar, metres, -60)} A ${r} ${r} 0 0 1 ${at(radar, metres, 60)}`;
+};
+async function loadPlan() {
+  plan = (await call("/api/map")).map;
+  if (!plan) return;
+  const [width, height] = plan.size, unit = width / 100;
+  const root = svg("svg", {viewBox: `0 0 ${width} ${height}`, role: "img", "aria-label": "Floor plan with live presence"});
+  svg("image", {href: "/map-image", width, height}, root);
+  const clip = svg("clipPath", {id: "inside"}, svg("defs", {}, root));
+  for (const room of Object.values(plan.rooms)) {
+    const points = room.outline.map(p => p.join()).join(" ");
+    svg("polygon", {points}, clip);
+    room.shape = svg("polygon", {points, "fill-opacity": 0}, root);
+    room.title = svg("title", {}, room.shape);
+  }
+  for (const radar of Object.values(plan.radars)) {
+    svg("path", {d: `M ${radar.x} ${radar.y} L ${arc(radar, radar.range)} Z`, fill: "none",
+      stroke: "#666", "stroke-width": unit / 6, "stroke-dasharray": unit / 2, "clip-path": "url(#inside)"}, root);
+    radar.arcs = svg("g", {"clip-path": "url(#inside)"}, root);
+    radar.dot = svg("circle", {cx: radar.x, cy: radar.y, r: unit, stroke: "#fff", "stroke-width": unit / 4}, root);
+  }
+  $("plan").replaceChildren(root, el("p", "Arcs show how far away a radar sees someone: dark for movement, light for a still person. Radars cannot tell the direction. A dashed outline marks a room without data.", {className: "muted"}));
+  $("plan").hidden = false;
+}
+function drawPlan(sensors) {
+  if (!plan) return;
+  for (const room of Object.values(plan.rooms)) {
+    const states = room.sensors.map(id => sensors[id]?.state).filter(s => s != null);
+    const state = states.length ? Math.max(...states) : null;
+    room.shape.setAttribute("fill", state ? INK[state] : "#fff");
+    room.shape.setAttribute("fill-opacity", state ? .35 : 0);
+    room.shape.setAttribute("stroke", state == null ? "#b3261e" : "none");
+    room.shape.setAttribute("stroke-width", plan.size[0] / 300);
+    room.shape.setAttribute("stroke-dasharray", plan.size[0] / 100);
+    room.title.textContent = `${room.name}: ${state == null ? "No data" : LABEL[state]}`;
+  }
+  for (const [id, radar] of Object.entries(plan.radars)) {
+    const s = sensors[id], d = s?.detail;
+    radar.dot.setAttribute("fill", s?.state == null ? "#b3261e" : INK[s.state]);
+    radar.arcs.replaceChildren();
+    if (!d || !s.state) continue;
+    for (const [seen, cm, state] of [[d.still, d.still_cm, 1], [d.moving, d.moving_cm, 2]])
+      if (seen && cm) svg("path", {d: "M " + arc(radar, cm / 100), fill: "none", stroke: INK[state],
+        "stroke-width": plan.size[0] / 120, "stroke-linecap": "round", "stroke-opacity": .85}, radar.arcs);
+  }
 }
 
 async function history() {
@@ -282,7 +347,7 @@ $("ranges").onclick = event => {
   for (const b of $("ranges").children) b.setAttribute("aria-pressed", b === event.target);
   history();
 };
-live().then(history);
+loadPlan().catch(() => {}).then(live).then(history);
 setInterval(live, 2000);
 setInterval(progress, 1000);
 setInterval(history, 60000);

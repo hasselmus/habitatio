@@ -4,6 +4,8 @@ import unittest
 from pathlib import Path
 
 from habitatio.hub.__main__ import load_config
+from habitatio.hub.matter import Nodes
+from habitatio.hub.plan import load_plan
 from habitatio.hub.store import MOVING, STILL, VACANT, Store, timeline, totals
 from habitatio.hub.tuning import suggest
 
@@ -164,6 +166,54 @@ class TuningTests(unittest.TestCase):
         self.assertFalse(result["enough"])
         self.assertIn("error", suggest([], rows([50] * 120), settings()))
         self.assertIn("error", suggest(rows([5] * 99), rows([50] * 99), {}))
+
+
+class MatterTests(unittest.TestCase):
+    def test_bridged_sensors_follow_occupancy_and_reachability(self):
+        store = Store(":memory:")
+        self.addCleanup(store.close)
+        nodes, labels = Nodes(), {}
+        node = {
+            "node_id": 1,
+            "available": True,
+            "attributes": {
+                "0/40/3": "Hub",
+                "2/57/5": "Hall",
+                "2/57/17": True,
+                "2/1030/0": 0,
+                "3/57/17": False,
+                "3/1030/0": 1,
+            },
+        }
+
+        def states(now):
+            nodes.report(store, labels, now)
+            return [store.live(now)[f"pir-1-{i}"]["state"] for i in (2, 3)]
+
+        nodes.apply({"event": "node_updated", "data": {**node, "node_id": 9}})
+        nodes.apply({"message_id": "listen", "result": [node]})
+        self.assertEqual(states(100), [VACANT, None])
+        self.assertEqual(labels, {"pir-1-2": "Hall", "pir-1-3": "Hub"})
+        nodes.apply({"event": "attribute_updated", "data": [1, "2/1030/0", 1]})
+        self.assertEqual(states(110), [MOVING, None])
+        nodes.apply({"event": "node_updated", "data": {**node, "available": False}})
+        self.assertEqual(states(120), [None, None])
+        self.assertEqual(store.spans("pir-1-2", 0, 999), [(VACANT, 100, 110)])
+
+
+class PlanTests(unittest.TestCase):
+    def test_example_loads_and_mistakes_are_named(self):
+        text = (Path(__file__).parents[1] / "examples/map.toml").read_text()
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "map.toml"
+            (path.parent / "plan.png").write_bytes(b"image")
+            path.write_text(text)
+            plan, image, kind = load_plan(path)
+            self.assertEqual(plan["rooms"]["living"]["sensors"], ["radar1"])
+            self.assertEqual((image, kind), (b"image", "image/png"))
+            path.write_text(text.replace("facing = 270", 'facing = "left"'))
+            with self.assertRaisesRegex(ValueError, "radar1"):
+                load_plan(path)
 
 
 class ConfigTests(unittest.TestCase):

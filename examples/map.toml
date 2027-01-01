@@ -1,0 +1,22 @@
+# An invented two-room flat. Replace everything with your own.
+# All positions are pixels in the image, counted from its top left corner.
+image = "plan.png"          # In the same folder as this file.
+size = [600, 400]           # Width and height of the image.
+pixels_per_metre = 50
+
+[rooms.hall]
+name = "Hall"
+outline = [[50, 50], [200, 50], [200, 350], [50, 350]]
+sensors = ["pir-1-2"]       # Every sensor that covers this room.
+
+[rooms.living]
+name = "Living room"
+outline = [[200, 50], [550, 50], [550, 350], [200, 350]]
+sensors = ["radar1"]
+
+# Radars are drawn with their 120 degree view and the measured distance.
+[radars.radar1]
+x = 540
+y = 200
+facing = 270                # 0 is up in the image, 90 right, 180 down, 270 left.
+range = 5.0                 # Metres to draw.
