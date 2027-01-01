@@ -84,7 +84,8 @@ This works for ESP32 radars. Mount the sensor where it will stay first.
    where the radar loses you.
 3. Compare the two. The hub places each threshold just above the strongest signal
    from the empty room, and only changes a gate where the still person shows above
-   that. If short gaps remain, it also suggests a longer vacancy delay.
+   that. If short gaps remain, it also suggests a longer vacancy delay. Gates beyond
+   the radar's range setting are marked **out of range** and left alone.
 4. Press **Apply to the radar** to send the changes. The radar stores them. The
    thresholds on the page update when the radar has confirmed them.
 

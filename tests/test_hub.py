@@ -186,6 +186,23 @@ class TuningTests(unittest.TestCase):
         self.assertEqual(result["changes"]["gate_4_still_threshold"], [40, 49])
         self.assertFalse(result["enough"])
 
+    def test_ignores_gates_beyond_the_range(self):
+        # A range of 4 is four steps: gates 0 to 3.
+        empty, still = rows([45] * 120), rows([60] * 120)
+        result = suggest(empty, still, settings(max_still_gate="4"))
+        self.assertEqual(result["before"], {"false": 0, "gap": 119})
+        self.assertNotIn("gate_4_still_threshold", result["changes"])
+        suggested = {row["gate"]: row["suggested"] for row in result["gates"]}
+        self.assertIsNotNone(suggested[3])
+        self.assertIsNone(suggested[4])
+        result = suggest(empty, still, settings(max_still_gate="5"))
+        self.assertEqual(result["before"], {"false": 120, "gap": 1})
+        self.assertEqual(result["changes"]["gate_4_still_threshold"], [40, 49])
+        # Movement seen only in gate 8 does not count at the full range of 8.
+        far = [(t, bytes([0] * 8 + [90]), still) for t, _, still in rows([5] * 120)]
+        result = suggest(far, rows([50] * 120), settings())
+        self.assertEqual(result["before"]["false"], 0)
+
     def test_reports_false_movement_and_missing_data(self):
         result = suggest(rows([5] * 120, moving=60), rows([50] * 120), settings())
         self.assertEqual(result["after"]["false"], 120)

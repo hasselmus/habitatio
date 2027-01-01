@@ -17,6 +17,14 @@ def move_setting(gate: int) -> str:
     return f"gate_{gate}_move_threshold"
 
 
+def in_range(gate: int, setting: float) -> bool:
+    """The range setting counts 0.75 m steps, while gates are numbered from 0.
+
+    The radar's protocol document says that 2 reaches 1.5 m, which is gates 0 and 1.
+    """
+    return gate < setting
+
+
 def replay(rows: list[tuple], settings: dict[str, float]) -> tuple[int, float]:
     """Detections, and the longest time in seconds without one."""
     hits = 0
@@ -27,11 +35,11 @@ def replay(rows: list[tuple], settings: dict[str, float]) -> tuple[int, float]:
         if any(
             still[gate] > settings[still_setting(gate)]
             for gate in STILL_GATES
-            if gate <= settings["max_still_gate"]
+            if in_range(gate, settings["max_still_gate"])
         ) or any(
             moving[gate] > settings[move_setting(gate)]
             for gate in range(9)
-            if gate <= settings["max_move_gate"]
+            if in_range(gate, settings["max_move_gate"])
         ):
             hits += 1
             last = ts
@@ -69,8 +77,9 @@ def suggest(
         signals = sorted(row[2][gate] for row in still)
         typical, strongest = signals[len(signals) // 2], signals[-1]
         target = min(max(quiet + MARGIN, LOWEST), 100)
+        used = in_range(gate, current["max_still_gate"])
         # Lower only where a person is actually visible above the room itself.
-        if quiet >= current[name] or strongest > target < current[name]:
+        if used and (quiet >= current[name] or strongest > target < current[name]):
             proposed[name] = target
         gates.append(
             {
@@ -79,7 +88,7 @@ def suggest(
                 "typical": typical,
                 "strongest": strongest,
                 "now": current[name],
-                "suggested": proposed[name],
+                "suggested": proposed[name] if used else None,
             }
         )
     before = [replay(empty, current)[0], replay(still, current)[1]]
