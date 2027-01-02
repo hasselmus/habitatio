@@ -240,6 +240,17 @@ class Store:
             self.details = [row for row in self.details if row[0] != key]
             del self.sensors[name]
 
+    @staticmethod
+    def _reach(sensor: Sensor) -> float | None:
+        """How many metres the radar itself is set to."""
+        try:
+            return 0.75 * max(
+                float(sensor.settings[name])
+                for name in ("max_move_gate", "max_still_gate")
+            )
+        except (KeyError, ValueError):
+            return None
+
     def live(self, now: float) -> dict[str, dict]:
         with self.lock:
             result = {}
@@ -253,6 +264,7 @@ class Store:
                     "since": span.start if fresh else None,
                     "seen": sensor.seen or None,
                     "detail": detail if fresh else None,
+                    "reach": self._reach(sensor),
                     "removable": self.removable(name, now),
                     "tunable": "gate_2_still_threshold" in sensor.settings,
                 }

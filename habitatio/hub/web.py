@@ -56,9 +56,9 @@ class Web:
                 sensor["name"] = self.names.get(key) or self.labels.get(key, key)
             return {"now": now, "sensors": sensors}
         if path == "/api/map":
-            return {"map": self.plan[0] if self.plan else None}
+            return {"map": self.plan.current() if self.plan else None}
         if path == "/map-image" and self.plan:
-            return self.plan[1:]
+            return self.plan.image, self.plan.kind
         if path == "/api/history":
             hours = min(max(float(query.get("hours", 24)), 1), 24 * 31)
             start = now - hours * 3600
@@ -75,6 +75,12 @@ class Web:
         raise LookupError(path)
 
     def post(self, path: str, body: dict) -> dict:
+        if path == "/api/map" and self.plan:
+            try:
+                self.plan.save(body["map"])
+            except (LookupError, AttributeError) as error:
+                raise ValueError("The map is incomplete") from error
+            return {"map": self.plan.current()}
         now = time.time()
         name = self.known(body.get("sensor"))
         if path == "/api/measure":

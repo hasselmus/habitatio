@@ -19,7 +19,7 @@ import aiomqtt
 
 from ..config import MqttConfig, check_mqtt
 from .matter import pair, watch
-from .plan import load_plan
+from .plan import Plan
 from .store import Store
 from .web import Web, WebError
 
@@ -252,7 +252,11 @@ def main() -> int:
             if config.mqtt.ca_file
             else None
         )
-        plan = load_plan(Path(config.map)) if config.map else None
+        plan = (
+            Plan(Path(config.map), Path(config.database).with_name("map.json"))
+            if config.map
+            else None
+        )
         if args.pair and not config.matter:
             raise ValueError("set matter to the Matter Server's address first")
     except (OSError, ValueError, TypeError, LookupError) as error:
