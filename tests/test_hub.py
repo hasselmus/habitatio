@@ -6,7 +6,7 @@ from pathlib import Path
 
 from habitatio.hub.__main__ import WebConfig, load_config
 from habitatio.hub.matter import Nodes
-from habitatio.hub.plan import load_plan
+from habitatio.hub.plan import Plan, load_plan
 from habitatio.hub.store import MOVING, STILL, VACANT, Store, timeline, totals
 from habitatio.hub.tuning import suggest
 from habitatio.hub.web import Web, WebError
@@ -258,6 +258,39 @@ class PlanTests(unittest.TestCase):
             path.write_text(text.replace("facing = 270", 'facing = "left"'))
             with self.assertRaisesRegex(ValueError, "radar1"):
                 load_plan(path)
+
+    def test_changes_from_the_page_survive_a_restart(self):
+        text = (Path(__file__).parents[1] / "examples/map.toml").read_text()
+        with tempfile.TemporaryDirectory() as directory:
+            path, saved = Path(directory) / "map.toml", Path(directory) / "map.json"
+            (path.parent / "plan.png").write_bytes(b"image")
+            path.write_text(text)
+            plan = Plan(path, saved)
+            before = plan.current()
+            self.assertEqual(before["sensors"]["radar1"]["opening"], 120)
+            self.assertIn("pir-1-2", before["sensors"])
+            place = {"x": 1, "y": 2.5, "facing": 30, "range": 4, "opening": 90}
+            changes = {
+                "scale": 47,
+                "image": {"x": -50, "y": -125, "scale": 1},
+                "sensors": {"radar1": place},
+            }
+            plan.save(changes)
+            after = Plan(path, saved).current()
+            self.assertEqual(after, before | changes | {"edited": True})
+            for broken in (
+                changes | {"scale": 0},
+                changes | {"sensors": {"radar1": place | {"x": None}}},
+                changes | {"sensors": {"../x": place}},
+            ):
+                with self.assertRaises(ValueError):
+                    plan.save(broken)
+            self.assertEqual(Plan(path, saved).current(), after)
+            saved.write_text("{")
+            with self.assertLogs("habitatio-hub", "WARNING"):
+                self.assertEqual(Plan(path, saved).current(), before)
+            plan.save(None)
+            self.assertEqual(Plan(path, saved).current(), before)
 
 
 class WebTests(unittest.TestCase):

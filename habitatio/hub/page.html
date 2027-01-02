@@ -61,6 +61,10 @@ th:first-child, td:first-child { text-align: left; }
 th { font-weight: 500; color: var(--text-2); font-size: 13px; }
 .changed { font-weight: 700; }
 #plan svg { display: block; width: 100%; max-height: 80vh; background: #fff; border-radius: 6px; }
+#plan label { color: var(--text-2); font-size: 13px; }
+#plan input { display: block; width: 105px; font: inherit; font-size: 15px; color: var(--text);
+  background: var(--surface); border: 1px solid var(--line); border-radius: 8px; padding: 6px 8px; }
+#plan svg { user-select: none; -webkit-user-select: none; }
 #plan polygon { transition: fill .4s, fill-opacity .4s; }
 .actions { display: flex; flex-wrap: wrap; gap: 8px; margin: 10px 0; }
 </style>
@@ -68,7 +72,29 @@ th { font-weight: 500; color: var(--text-2); font-size: 13px; }
 <body>
 <h1>Habitatio</h1>
 <div id="problem" class="bad" role="status"></div>
-<section id="plan" hidden></section>
+<section id="plan" hidden>
+  <div class="head"><h2>Map</h2><button id="edit">Edit map</button>
+    <div id="finish" hidden>
+      <button id="save" class="main">Save</button>
+      <button id="cancel">Cancel</button>
+    </div>
+  </div>
+  <div id="trouble" class="bad" role="status"></div>
+  <div id="drawing"></div>
+  <div id="editor" hidden>
+    <div class="actions">
+      <select id="item" aria-label="What to edit"></select>
+      <select id="add" aria-label="Add a sensor"></select>
+      <button id="off">Take off the map</button>
+    </div>
+    <div id="fields" class="actions"></div>
+    <p id="hint" class="muted"></p>
+    <button id="reset">Use map.toml again</button>
+  </div>
+  <p id="about" class="muted">Circles are radars and squares are motion sensors. Arcs show how far away a radar
+  sees someone: dark for movement, light for a still person. Radars cannot tell the direction. A dashed outline
+  marks a room without data.</p>
+</section>
 <div id="cards" class="cards"></div>
 
 <section>
@@ -108,6 +134,7 @@ const $ = id => document.getElementById(id);
 const LABEL = ["Vacant", "Still", "Moving"];
 const COLOR = ["var(--vacant)", "var(--still)", "var(--moving)"];
 const removing = new Set();
+let latest = {}, editing = false, selected = null, held = null;
 let plan = null, hours = 24, names = {}, tuning = null, skew = 0;
 
 function el(tag, text, props = {}) {
@@ -139,7 +166,7 @@ async function live() {
     const data = await call("/api/live");
     skew = data.now - Date.now() / 1000;
     $("problem").textContent = Object.keys(data.sensors).length ? "" : "No sensors heard yet.";
-    drawPlan(data.sensors);
+    latest = data.sensors;
     const cards = Object.entries(data.sensors).map(([id, s]) => {
       names[id] = s.name;
       const card = el("section");
@@ -164,6 +191,7 @@ async function live() {
       }
       return card;
     });
+    drawPlan();
     // Keep unchanged cards, so that a button is not replaced while it is pressed.
     const old = [...$("cards").children];
     if (old.length !== cards.length) $("cards").replaceChildren(...cards);
@@ -197,21 +225,31 @@ function svg(tag, attributes, parent) {
   parent?.append(node);
   return node;
 }
-// A point at some metres and degrees from a radar. 0 is up in the image.
-function at(radar, metres, degrees) {
-  const angle = (radar.facing + degrees) * Math.PI / 180, r = metres * plan.scale;
-  return `${(radar.x + r * Math.sin(angle)).toFixed(1)} ${(radar.y - r * Math.cos(angle)).toFixed(1)}`;
+// A point at some metres and degrees from a sensor. 0 is up in the image.
+function at(sensor, metres, degrees) {
+  const angle = (sensor.facing + degrees) * Math.PI / 180, r = metres * plan.scale;
+  return [sensor.x + r * Math.sin(angle), sensor.y - r * Math.cos(angle)];
 }
-const arc = (radar, metres) => {
-  const r = metres * plan.scale;
-  return `${at(radar, metres, -60)} A ${r} ${r} 0 0 1 ${at(radar, metres, 60)}`;
+const point = (...where) => at(...where).map(v => v.toFixed(1)).join(" ");
+const arc = (sensor, metres) => {
+  const r = metres * plan.scale, half = sensor.opening / 2;
+  return `${point(sensor, metres, -half)} A ${r} ${r} 0 ${+(half > 90)} 1 ${point(sensor, metres, half)}`;
 };
 async function loadPlan() {
   plan = (await call("/api/map")).map;
   if (!plan) return;
-  const [width, height] = plan.size, unit = width / 100;
-  const root = svg("svg", {viewBox: `0 0 ${width} ${height}`, role: "img", "aria-label": "Floor plan with live presence"});
-  svg("image", {href: "/map-image", width, height}, root);
+  const root = svg("svg", {role: "img", "aria-label": "Floor plan with live presence"});
+  plan.root = root;
+  plan.picture = svg("image", {href: "/map-image"}, root);
+  const picture = new Image();
+  picture.src = "/map-image";
+  await picture.decode().catch(() => {});
+  plan.natural = [picture.naturalWidth || plan.size[0], picture.naturalHeight || plan.size[1]];
+  if (!plan.image) {
+    const scale = Math.min(...plan.size.map((side, i) => side / plan.natural[i]));
+    const [x, y] = plan.size.map((side, i) => (side - plan.natural[i] * scale) / 2);
+    plan.image = {x, y, scale};
+  }
   const clip = svg("clipPath", {id: "inside"}, svg("defs", {}, root));
   for (const room of Object.values(plan.rooms)) {
     const points = room.outline.map(p => p.join()).join(" ");
@@ -219,37 +257,205 @@ async function loadPlan() {
     room.shape = svg("polygon", {points, "fill-opacity": 0}, root);
     room.title = svg("title", {}, room.shape);
   }
-  for (const radar of Object.values(plan.radars)) {
-    svg("path", {d: `M ${radar.x} ${radar.y} L ${arc(radar, radar.range)} Z`, fill: "none",
-      stroke: "#666", "stroke-width": unit / 6, "stroke-dasharray": unit / 2, "clip-path": "url(#inside)"}, root);
-    radar.arcs = svg("g", {"clip-path": "url(#inside)"}, root);
-    radar.dot = svg("circle", {cx: radar.x, cy: radar.y, r: unit, stroke: "#fff", "stroke-width": unit / 4}, root);
-  }
-  $("plan").replaceChildren(root, el("p", "Arcs show how far away a radar sees someone: dark for movement, light for a still person. Radars cannot tell the direction. A dashed outline marks a room without data.", {className: "muted"}));
+  plan.layer = svg("g", {}, root);
+  root.addEventListener("pointerdown", grab);
+  root.addEventListener("pointermove", drag);
+  for (const end of ["pointerup", "pointercancel"]) root.addEventListener(end, () => held = null);
+  $("drawing").replaceChildren(root);
   $("plan").hidden = false;
+  layout();
 }
-function drawPlan(sensors) {
-  if (!plan) return;
+// Everything that the editor can change.
+function layout() {
+  const [width, height] = plan.size, unit = width / 100, margin = editing ? width / 8 : 0;
+  plan.root.setAttribute("viewBox", [-margin, -margin, width + 2 * margin, height + 2 * margin].join(" "));
+  const {x, y, scale} = plan.image;
+  for (const [key, value] of Object.entries({x, y, width: plan.natural[0] * scale, height: plan.natural[1] * scale}))
+    plan.picture.setAttribute(key, value);
+  plan.layer.replaceChildren();
+  plan.marks = {};
+  const inside = editing ? {} : {"clip-path": "url(#inside)"};
+  for (const [id, s] of Object.entries(plan.sensors)) {
+    const chosen = editing && id === selected;
+    svg("path", {d: `M ${s.x} ${s.y} L ${arc(s, s.range)} Z`, fill: chosen ? "#338ced22" : "none",
+      stroke: chosen ? "#0f4a96" : "#666", "stroke-width": unit / (chosen ? 3 : 6), "stroke-dasharray": unit / 2,
+      ...inside}, plan.layer);
+    const arcs = svg("g", inside, plan.layer), around = {stroke: "#fff", "stroke-width": unit / 4};
+    const dot = id.startsWith("pir-")
+      ? svg("rect", {x: s.x - unit, y: s.y - unit, width: 2 * unit, height: 2 * unit, ...around}, plan.layer)
+      : svg("circle", {cx: s.x, cy: s.y, r: unit, ...around}, plan.layer);
+    plan.marks[id] = {arcs, dot};
+    if (!editing) continue;
+    svg("text", {x: s.x + 2 * unit, y: s.y - 1.5 * unit, "font-size": 3 * unit, fill: "#191919", stroke: "#fff",
+      "stroke-width": unit, "paint-order": "stroke"}, plan.layer).textContent = names[id] || id;
+  }
+  if (editing) {
+    const handle = (grab, [cx, cy], cursor, r) => {
+      if (r) svg("circle", {cx, cy, r, fill: "#fff", stroke: "#0f4a96", "stroke-width": unit / 2}, plan.layer);
+      const area = svg("circle", {cx, cy, r: 3.5 * unit, fill: "transparent"}, plan.layer);
+      area.dataset.grab = grab;
+      area.style.cssText = `cursor:${cursor};touch-action:none`;
+    };
+    for (const [id, s] of Object.entries(plan.sensors)) handle(id, [s.x, s.y], "move");
+    const s = plan.sensors[selected];
+    if (s) {
+      handle(":turn", at(s, s.range, 0), "grab", 1.3 * unit);
+      handle(":open", at(s, s.range, s.opening / 2), "grab", unit);
+    }
+    const left = -margin / 2, base = height + margin / 2;
+    svg("path", {d: `M ${left} ${base} h ${plan.scale}`, stroke: "#191919", "stroke-width": unit / 2}, plan.layer);
+    svg("text", {x: left, y: base - unit, "font-size": 3 * unit, fill: "#191919"}, plan.layer).textContent = "1 m";
+  }
+  drawPlan();
+}
+function drawPlan() {
+  if (!plan?.marks) return;
   for (const room of Object.values(plan.rooms)) {
-    const states = room.sensors.map(id => sensors[id]?.state).filter(s => s != null);
+    const states = room.sensors.map(id => latest[id]?.state).filter(s => s != null);
     const state = states.length ? Math.max(...states) : null;
     room.shape.setAttribute("fill", state ? INK[state] : "#fff");
     room.shape.setAttribute("fill-opacity", state ? .35 : 0);
-    room.shape.setAttribute("stroke", state == null ? "#b3261e" : "none");
+    room.shape.setAttribute("stroke", editing ? "#0a7d4f" : state == null ? "#b3261e" : "none");
     room.shape.setAttribute("stroke-width", plan.size[0] / 300);
-    room.shape.setAttribute("stroke-dasharray", plan.size[0] / 100);
+    room.shape.setAttribute("stroke-dasharray", editing ? "none" : plan.size[0] / 100);
     room.title.textContent = `${room.name}: ${state == null ? "No data" : LABEL[state]}`;
   }
-  for (const [id, radar] of Object.entries(plan.radars)) {
-    const s = sensors[id], d = s?.detail;
-    radar.dot.setAttribute("fill", s?.state == null ? "#b3261e" : INK[s.state]);
-    radar.arcs.replaceChildren();
+  for (const [id, mark] of Object.entries(plan.marks)) {
+    const s = latest[id], d = s?.detail;
+    mark.dot.setAttribute("fill", s?.state == null ? "#b3261e" : INK[s.state]);
+    mark.arcs.replaceChildren();
     if (!d || !s.state) continue;
     for (const [seen, cm, state] of [[d.still, d.still_cm, 1], [d.moving, d.moving_cm, 2]])
-      if (seen && cm) svg("path", {d: "M " + arc(radar, cm / 100), fill: "none", stroke: INK[state],
-        "stroke-width": plan.size[0] / 120, "stroke-linecap": "round", "stroke-opacity": .85}, radar.arcs);
+      if (seen && cm) svg("path", {d: "M " + arc(plan.sensors[id], cm / 100), fill: "none", stroke: INK[state],
+        "stroke-width": plan.size[0] / 120, "stroke-linecap": "round", "stroke-opacity": .85}, mark.arcs);
   }
 }
+
+// The map editor. Nothing is stored until Save.
+const IMAGE = ":image";
+const between = (value, low, high) => Math.min(Math.max(value, low), high);
+const round = (value, step) => +(Math.round(value / step) * step).toFixed(2);
+function mouse(event) {
+  const p = new DOMPoint(event.clientX, event.clientY).matrixTransform(plan.root.getScreenCTM().inverse());
+  return [p.x, p.y];
+}
+function grab(event) {
+  if (!editing || event.button) return;
+  const what = event.target.dataset.grab || (selected === IMAGE ? IMAGE : null);
+  if (!what) return;
+  event.preventDefault();
+  document.activeElement?.blur();
+  plan.root.setPointerCapture(event.pointerId);
+  const [x, y] = mouse(event);
+  if (!what.startsWith(":") && what !== selected) select(what);
+  const thing = what === IMAGE ? plan.image : plan.sensors[selected];
+  held = {what, dx: thing.x - x, dy: thing.y - y};
+}
+function drag(event) {
+  if (!held) return;
+  const [x, y] = mouse(event);
+  if (held.what === ":turn" || held.what === ":open") {
+    const s = plan.sensors[selected];
+    const angle = Math.atan2(x - s.x, s.y - y) * 180 / Math.PI;
+    if (held.what === ":turn") {
+      s.facing = (Math.round(angle) + 360) % 360;
+      s.range = between(round(Math.hypot(x - s.x, y - s.y) / plan.scale, .05), .5, 15);
+    } else {
+      const off = Math.abs((angle - s.facing + 540) % 360 - 180);
+      s.opening = between(Math.round(off) * 2, 5, 350);
+    }
+  } else {
+    const thing = held.what === IMAGE ? plan.image : plan.sensors[selected];
+    thing.x = Math.round(x + held.dx);
+    thing.y = Math.round(y + held.dy);
+  }
+  layout();
+  fill();
+}
+function fields() {
+  if (selected === IMAGE) return [
+    ["Image size, %", plan.image, "scale", .5, 1, 1000, 100], ["Left, px", plan.image, "x", 1, -1e5, 1e5],
+    ["Top, px", plan.image, "y", 1, -1e5, 1e5], ["Pixels per metre", plan, "scale", .5, 1, 5000]];
+  const s = plan.sensors[selected];
+  return !s ? [] : [
+    ["Direction, °", s, "facing", 1, -360, 360], ["Opening, °", s, "opening", 1, 5, 350],
+    ["Range, m", s, "range", .05, .1, 15], ["Left, px", s, "x", 1, -1e5, 1e5], ["Top, px", s, "y", 1, -1e5, 1e5]];
+}
+function select(id) {
+  selected = id;
+  const ids = Object.keys(plan.sensors), option = (value, text) => el("option", text, {value});
+  const label = id => names[id] && names[id] !== id ? `${names[id]} (${id})` : id;
+  $("item").replaceChildren(option(IMAGE, "Plan image and scale"), ...ids.map(id => option(id, label(id))));
+  $("item").value = id;
+  const missing = Object.keys(latest).filter(id => !plan.sensors[id]);
+  $("add").replaceChildren(option("", "Add a sensor…"), ...missing.map(id => option(id, label(id))));
+  $("add").hidden = !missing.length;
+  $("fields").replaceChildren(...fields().map(([text, thing, key, step, min, max, factor = 1]) => {
+    const input = el("input", null, {type: "number", step: "any", min, max});
+    input.oninput = () => {
+      if (input.value === "" || !input.validity.valid) return;
+      thing[key] = +input.value / factor;
+      layout();
+    };
+    // Arrow keys take useful steps, while any value can be typed.
+    input.onkeydown = event => {
+      const way = {ArrowUp: 1, ArrowDown: -1}[event.key];
+      if (!way) return;
+      event.preventDefault();
+      input.value = between(round(+input.value + way * step, step), min, max);
+      input.oninput();
+    };
+    const label = el("label", text);
+    label.append(input);
+    return label;
+  }));
+  const reach = latest[id]?.reach;
+  $("hint").textContent = id === IMAGE
+    ? "Drag the image until the walls match the green room outlines. If the rooms fit but distances do not, change the pixels per metre."
+    : "Drag the marker to move it, the large handle to turn it and set its range, and the small one to set its opening. Direction 0 is up, 90 right."
+      + (id.startsWith("pir-") ? "" : " This only changes the drawing, not the radar."
+        + (reach ? ` The radar itself is set to ${reach} m.` : ""));
+  $("off").hidden = id === IMAGE;
+  layout();
+  fill();
+}
+function fill() {
+  fields().forEach(([, thing, key, , , , factor = 1], i) => {
+    const input = $("fields").children[i].lastChild;
+    if (input !== document.activeElement) input.value = round(thing[key] * factor, .01);
+  });
+}
+function edit(on) {
+  editing = on;
+  held = null;
+  // Below the map, so that the map stays put when the fields change during a drag.
+  $("editor").hidden = $("finish").hidden = !on;
+  $("edit").hidden = on;
+  $("about").hidden = on;
+  $("reset").hidden = !plan.edited;
+  $("trouble").textContent = "";
+  if (on) select(Object.keys(plan.sensors)[0] || IMAGE); else layout();
+}
+async function keep(map) {
+  $("trouble").textContent = "";
+  try { await call("/api/map", {map}); await loadPlan(); edit(false); }
+  catch (error) { $("trouble").textContent = "Not saved: " + error.message; }
+}
+$("edit").onclick = () => edit(true);
+$("save").onclick = () => keep({scale: plan.scale, image: plan.image, sensors: plan.sensors});
+$("cancel").onclick = () => loadPlan().then(() => edit(false), error => $("trouble").textContent = error.message);
+$("reset").onclick = () => confirm("Discard all map changes made here and use map.toml again?") && keep(null);
+$("item").onchange = () => select($("item").value);
+$("add").onchange = () => {
+  const id = $("add").value, [x, y] = plan.size.map(side => Math.round(side / 2));
+  if (!id) return;
+  plan.sensors[id] = {x, y, facing: 0, range: latest[id].reach || 5, opening: 120};
+  select(id);
+};
+$("off").onclick = () => {
+  delete plan.sensors[selected];
+  select(Object.keys(plan.sensors)[0] || IMAGE);
+};
 
 async function history() {
   const asked = hours;

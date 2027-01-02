@@ -20,3 +20,12 @@ x = 540
 y = 200
 facing = 270                # 0 is up in the image, 90 right, 180 down, 270 left.
 range = 5.0                 # Metres to draw.
+
+# Motion sensors. Opening is the width of the view in degrees, 120 if left out.
+# You can also place, move and turn sensors with "Edit map" on the page.
+[pirs.pir-1-2]
+x = 60
+y = 60
+facing = 155
+range = 5.0
+opening = 120

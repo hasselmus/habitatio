@@ -113,6 +113,24 @@ sudo install -m 0640 -o root -g habitatio map.toml plan.png /etc/habitatio/
 In `/etc/habitatio/hub.toml`, remove the `#` before the `map` line, then restart with
 `sudo systemctl restart habitatio-hub`. Restart again after each change to the map.
 
+### Move sensors on the page
+
+Press **Edit map** above the map. Nothing is stored until you press **Save**.
+
+- **Sensors:** drag the marker to move a sensor. Drag the large handle to turn it and
+  set its range, and the small one to set how wide it sees. You can also type exact
+  values, add a sensor that is not on the map, or take one off.
+- **Image:** choose **Plan image and scale**, then drag the image or change its size
+  until the walls match the green room outlines. **Pixels per metre** sets how long a
+  metre is on the map.
+
+This changes only the drawing. To change what a radar detects, use its
+[own settings](../esp32/README.md#change-settings-by-hand).
+
+Room outlines, and which sensors belong to a room, are still set in `map.toml`. Saved
+changes are kept in `/var/lib/habitatio-hub/map.json` and replace the sensor positions
+and the scale in `map.toml`. **Use map.toml again** discards them.
+
 Keep your own plan out of this repository if the repository is public.
 
 ## Add Matter motion sensors
