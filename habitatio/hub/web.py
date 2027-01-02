@@ -86,6 +86,8 @@ class Web:
         if path == "/api/measure":
             if body.get("kind") not in ("empty", "still"):
                 raise ValueError("kind must be empty or still")
+            if obstacle := self.store.obstacle(name, now):
+                raise ValueError(obstacle)
             self.store.measure(name, body["kind"], now + LEAD, now + LEAD + MEASURE)
             return self.tuning(name, now)
         if path == "/api/remove":
