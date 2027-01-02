@@ -425,8 +425,8 @@ The radar stores these itself, so they survive a power cut and firmware updates.
 
 | Command | What it does |
 | --- | --- |
-| `radar_set number/max_move_gate 8` | Furthest gate for movement, 2 to 8. 8 is full range |
-| `radar_set number/max_still_gate 8` | Furthest gate for still people, 2 to 8 |
+| `radar_set number/max_move_gate 8` | Range for movement, as a number of 0.75 m steps, 2 to 8. 8 is the full 6 m |
+| `radar_set number/max_still_gate 8` | The same for still people |
 | `radar_set number/vacancy_delay 5` | Seconds without detection before the room counts as vacant |
 | `radar_set number/gate_4_move_threshold 30` | Movement threshold for gate 4. Higher is less sensitive, 100 ignores the gate |
 | `radar_set number/gate_4_still_threshold 40` | The same for still people |
@@ -434,6 +434,14 @@ The radar stores these itself, so they survive a power cut and firmware updates.
 
 The current values are on the same topics with `state` instead of `command`. The
 radar restarts after a change to the first three.
+
+The two range settings **count** steps, while gates are numbered from 0. A range of
+6 therefore means 4.5 m and uses gates 0 to 5:
+
+| Range setting | 2 | 3 | 4 | 5 | 6 | 7 | 8 |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| Reaches | 1.5 m | 2.25 m | 3 m | 3.75 m | 4.5 m | 5.25 m | 6 m |
+| Last gate used | 1 | 2 | 3 | 4 | 5 | 6 | 7 |
 
 ## If something goes wrong
 
