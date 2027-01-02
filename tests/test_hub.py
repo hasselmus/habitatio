@@ -154,6 +154,45 @@ class StoreTests(unittest.TestCase):
         )
 
 
+class MeasurableTests(unittest.TestCase):
+    def setUp(self):
+        self.store = Store(":memory:")
+        self.addCleanup(self.store.close)
+        self.store.observe(
+            "habitatio/radar3/number/gate_2_still_threshold/state", b"40", True, 9000
+        )
+
+    def reading(self, now, **gates):
+        names = ("moving_cm", "moving_signal", "still_cm", "still_signal")
+        body = {"moving": False, "still": False, **dict.fromkeys(names, 0), **gates}
+        self.store.observe(
+            "habitatio/radar3/radar", json.dumps(body).encode(), False, now
+        )
+
+    def test_old_names_are_not_offered(self):
+        self.assertFalse(self.store.live(9000)["radar3"]["tunable"])
+        self.store.observe(
+            "presence/radar3/state", b'{"occupied":false,"moving":false}', False, 9000
+        )
+        self.assertTrue(self.store.live(9000)["radar3"]["tunable"])
+
+    def test_measuring_needs_current_gate_details(self):
+        self.assertIn("not sending", self.store.obstacle("radar3", 9000))
+        self.reading(9000)
+        self.assertIn("RX pin", self.store.obstacle("radar3", 9001))
+        self.reading(9001, moving_gates=[0] * 9, still_gates=[0] * 9)
+        self.assertIsNone(self.store.obstacle("radar3", 9002))
+        self.assertIn("not sending", self.store.obstacle("radar3", 9010))
+
+    def test_the_page_refuses_to_measure_nothing(self):
+        web = Web(WebConfig(host="127.0.0.1", port=0, username="u", password="p"),
+                  {}, {}, self.store, None, None)  # fmt: skip
+        self.addCleanup(web.server.server_close)
+        with self.assertRaisesRegex(ValueError, "not sending"):
+            web.post("/api/measure", {"sensor": "radar3", "kind": "empty"})
+        self.assertIsNone(self.store.measurement("radar3", "empty"))
+
+
 class TimelineTests(unittest.TestCase):
     def test_short_visits_stay_visible_and_gaps_stay_open(self):
         spans = [(VACANT, 0, 41), (MOVING, 41, 42), (VACANT, 42, 50), (STILL, 80, 99)]

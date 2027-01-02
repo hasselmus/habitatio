@@ -266,7 +266,9 @@ class Store:
                     "detail": detail if fresh else None,
                     "reach": self._reach(sensor),
                     "removable": self.removable(name, now),
-                    "tunable": "gate_2_still_threshold" in sensor.settings,
+                    # Leaves out old names, which only the broker still remembers.
+                    "tunable": "gate_2_still_threshold" in sensor.settings
+                    and not self.removable(name, now),
                 }
             return result
 
@@ -282,6 +284,23 @@ class Store:
                     (self.sensors[name].id, start, end),
                 )
             ]
+
+    def obstacle(self, name: str, now: float) -> str | None:
+        """Why a measurement of this sensor would record nothing, if it would."""
+        with self.lock:
+            sensor = self.sensors[name]
+            if now - sensor.detail_at >= 5:
+                return (
+                    f"{name} is not sending radar readings. Check that it is the right "
+                    "sensor and that it is online."
+                )
+            if "still_gates" not in sensor.detail:
+                return (
+                    f"{name} sends readings without gate details, which the hub switches "
+                    "on by itself. Try again in two minutes. If this stays, the radar "
+                    "ignores commands: check the wire to its RX pin."
+                )
+            return None
 
     def measure(self, name: str, kind: str, start: float, end: float) -> None:
         with self.lock, self.db:

@@ -89,6 +89,9 @@ This works for ESP32 radars. Mount the sensor where it will stay first.
 4. Press **Apply to the radar** to send the changes. The radar stores them. The
    thresholds on the page update when the radar has confirmed them.
 
+The page refuses to measure a sensor that is not sending the readings it needs, and
+says what to check. Sensors that have been silent for an hour are not listed.
+
 Nothing is changed in a radar unless you press that button. To go back, set the old
 values [by hand](../esp32/README.md#change-settings-by-hand).
 
